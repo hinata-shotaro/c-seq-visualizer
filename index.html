@@ -58,8 +58,28 @@
       <pre id="error-message"></pre>
     </section>
 
-    <section class="workspace">
-      <div class="pane left-pane">
+    <!-- 画面占有率切り替えバー -->
+    <section class="layout-toolbar">
+      <div class="layout-toolbar-left">
+        <span class="toolbar-label">画面占有率 (コード : シーケンス図):</span>
+        <div class="ratio-btn-group" id="ratio-btn-group">
+          <button type="button" class="btn btn-ratio" data-ratio="100-0">コードのみ</button>
+          <button type="button" class="btn btn-ratio" data-ratio="50-50">均等 (5:5)</button>
+          <button type="button" class="btn btn-ratio active" data-ratio="42-58">標準 (4:6)</button>
+          <button type="button" class="btn btn-ratio" data-ratio="25-75">図を広く (2.5:7.5)</button>
+          <button type="button" class="btn btn-ratio" data-ratio="0-100">図のみ (全幅)</button>
+        </div>
+      </div>
+      <div class="layout-toolbar-right">
+        <label class="mode-toggle-label" title="チェックした変数を1つのシーケンス図にまとめて描画します">
+          <input type="checkbox" id="merge-diagrams-chk" />
+          選択変数を1つの図に統合
+        </label>
+      </div>
+    </section>
+
+    <section class="workspace" id="workspace">
+      <div class="pane left-pane" id="left-pane">
         <div class="pane-header">
           <h2>Cソースコード</h2>
           <span id="code-line-count" class="meta-info">0 行</span>
@@ -69,22 +89,29 @@
         </div>
       </div>
 
-      <div class="pane right-pane">
+      <div class="pane right-pane" id="right-pane">
         <div class="pane-header">
-          <h2>シーケンス図</h2>
+          <div class="pane-title-group">
+            <h2>シーケンス図</h2>
+            <span id="selected-var-count" class="meta-info">0 個選択中</span>
+          </div>
           <div class="diagram-controls">
-            <label for="var-select">表示変数:</label>
-            <select id="var-select" disabled>
-              <option value="">-- 変数を選択 --</option>
-            </select>
+            <button type="button" id="select-all-vars-btn" class="btn btn-secondary btn-sm" disabled>全選択</button>
+            <button type="button" id="clear-vars-btn" class="btn btn-secondary btn-sm" disabled>全解除</button>
+            <span class="toolbar-divider"></span>
             <button type="button" id="zoom-out-btn" class="btn btn-icon" title="縮小" disabled>-</button>
             <span id="zoom-level" class="zoom-text">100%</span>
             <button type="button" id="zoom-in-btn" class="btn btn-icon" title="拡大" disabled>+</button>
             <button type="button" id="zoom-reset-btn" class="btn btn-icon" title="リセット" disabled>1:1</button>
             <button type="button" id="toggle-puml-btn" class="btn btn-secondary btn-sm" disabled>PUMLコード表示</button>
             <button type="button" id="download-puml-btn" class="btn btn-secondary btn-sm" disabled>.puml 保存</button>
-            <button type="button" id="download-svg-btn" class="btn btn-secondary btn-sm" disabled>SVG画像保存</button>
+            <button type="button" id="download-svg-btn" class="btn btn-secondary btn-sm" disabled>SVG一括保存</button>
           </div>
+        </div>
+
+        <!-- 複数変数選択チェックボックスバー -->
+        <div class="var-selector-bar" id="var-selector-bar">
+          <span class="var-bar-placeholder">実行するとここに対象変数の一覧が表示されます（複数選択可）</span>
         </div>
 
         <div class="diagram-viewport" id="diagram-viewport">
@@ -95,7 +122,7 @@
 
         <div id="puml-source-box" class="puml-source-box hidden">
           <div class="puml-source-header">
-            <span>PlantUML ソースコード</span>
+            <span>PlantUML ソースコード（選択中の変数）</span>
             <button type="button" id="copy-puml-btn" class="btn btn-secondary btn-sm">コピー</button>
           </div>
           <textarea id="puml-raw-text" readonly></textarea>
