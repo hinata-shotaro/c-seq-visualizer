@@ -155,9 +155,10 @@ runBtn.addEventListener("click", async () => {
     }
 
     allVariables = vars;
-    selectedVariables = new Set(vars); 
+    selectedVariables = new Set(vars);
     renderVariableSelectorBar();
     renderSelectedDiagrams();
+
     workspace.scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (err) {
     showError("予期せぬエラーが発生しました:\n" + err.message);
@@ -166,6 +167,47 @@ runBtn.addEventListener("click", async () => {
     updateRunButtonState();
   }
 });
+
+function encode6bit(b) {
+  if (b < 10) return String.fromCharCode(48 + b);
+  b -= 10;
+  if (b < 26) return String.fromCharCode(65 + b);
+  b -= 26;
+  if (b < 26) return String.fromCharCode(97 + b);
+  b -= 26;
+  if (b === 0) return "-";
+  if (b === 1) return "_";
+  return "?";
+}
+
+function append3bytes(b1, b2, b3) {
+  const c1 = b1 >> 2;
+  const c2 = ((b1 & 0x3) << 4) | (b2 >> 4);
+  const c3 = ((b2 & 0xf) << 2) | (b3 >> 6);
+  const c4 = b3 & 0x3f;
+  return (
+    encode6bit(c1 & 0x3f) +
+    encode6bit(c2 & 0x3f) +
+    encode6bit(c3 & 0x3f) +
+    encode6bit(c4 & 0x3f)
+  );
+}
+
+function buildPlantUmlImageUrl(pumlText) {
+  const utf8 = new TextEncoder().encode(pumlText);
+  const compressed = pako.deflateRaw(utf8, { level: 9 });
+  let encoded = "";
+  for (let i = 0; i < compressed.length; i += 3) {
+    if (i + 2 === compressed.length) {
+      encoded += append3bytes(compressed[i], compressed[i + 1], 0);
+    } else if (i + 1 === compressed.length) {
+      encoded += append3bytes(compressed[i], 0, 0);
+    } else {
+      encoded += append3bytes(compressed[i], compressed[i + 1], compressed[i + 2]);
+    }
+  }
+  return PLANTUML_SERVER_URL + encoded;
+}
 
 function renderVariableSelectorBar() {
   varSelectorBar.innerHTML = "";
@@ -199,7 +241,6 @@ function renderVariableSelectorBar() {
     varSelectorBar.appendChild(btn);
   });
 
-  // 一括操作ボタン（すべて表示 / すべて解除）
   const actions = document.createElement("div");
   actions.className = "var-bar-actions";
 
@@ -248,19 +289,20 @@ function renderSelectedDiagrams() {
 
   enableDiagramControls(true);
 
-  // 表示中の変数のPUMLコードをまとめてテキストエリアへ反映
   pumlRawText.value = activeVars
     .map((v) => `' === 変数: ${v} ===\n${generatedDiagrams[v]}`)
     .join("\n\n");
 
-  // 選択された変数すべてを横並びカードとして描画
   activeVars.forEach((varName) => {
     const pumlCode = generatedDiagrams[varName];
     if (!pumlCode) return;
 
+    const imgUrl = buildPlantUmlImageUrl(pumlCode);
+
     const card = document.createElement("div");
     card.className = "diagram-card";
     card.dataset.varName = varName;
+    card.dataset.svgUrl = imgUrl;
 
     const header = document.createElement("div");
     header.className = "diagram-card-header";
@@ -289,10 +331,7 @@ function renderSelectedDiagrams() {
     dlSvgBtn.title = `${varName} の SVG を保存`;
     dlSvgBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      const svgEl = card.querySelector("svg");
-      if (svgEl) {
-        downloadSvgElement(svgEl, `${currentFileName}_seq_${varName}.svg`);
-      }
+      downloadSvgFromUrl(imgUrl, `${currentFileName}_seq_${varName}.svg`);
     });
 
     cardActions.appendChild(dlPumlBtn);
@@ -300,19 +339,41 @@ function renderSelectedDiagrams() {
     header.appendChild(title);
     header.appendChild(cardActions);
 
+    const loadingMsg = document.createElement("div");
+    loadingMsg.className = "diagram-loading-msg";
+    loadingMsg.textContent = "PlantUMLサーバーから図を取得中...";
+
+    const img = document.createElement("img");
+    img.alt = `変数 ${varName} のシーケンス図`;
+    img.style.display = "none";
+    img.onload = () => {
+      loadingMsg.remove();
+      img.style.display = "block";
+    };
+    img.onerror = () => {
+      loadingMsg.textContent = "画像の取得に失敗しました（ネットワーク接続またはPlantUMLサーバーを確認してください）。";
+    };
+    img.src = imgUrl;
+
     card.appendChild(header);
-    card.appendChild(renderLocalSequenceSvg(pumlCode));
+    card.appendChild(loadingMsg);
+    card.appendChild(img);
     diagramCanvas.appendChild(card);
   });
 
   applyZoom();
 }
 
-function downloadSvgElement(svgEl, filename) {
-  const serializer = new XMLSerializer();
-  const svgStr = serializer.serializeToString(svgEl);
-  const blob = new Blob([svgStr], { type: "image/svg+xml;charset=utf-8" });
-  triggerDownload(blob, filename);
+async function downloadSvgFromUrl(svgUrl, filename) {
+  try {
+    const res = await fetch(svgUrl);
+    if (!res.ok) throw new Error("HTTP error");
+    const svgText = await res.text();
+    const blob = new Blob([svgText], { type: "image/svg+xml;charset=utf-8" });
+    triggerDownload(blob, filename);
+  } catch (err) {
+    window.open(svgUrl, "_blank");
+  }
 }
 
 function applyZoom() {
@@ -370,6 +431,7 @@ copyPumlBtn.addEventListener("click", async () => {
   setTimeout(() => (copyPumlBtn.textContent = "コピー"), 1500);
 });
 
+// 246〜263行目の保存ボタンを書き換え
 downloadPumlBtn.addEventListener("click", () => {
   const activeVars = getOrderedSelectedVariables();
   if (activeVars.length === 0) return;
@@ -388,9 +450,9 @@ downloadSvgBtn.addEventListener("click", () => {
   const cards = diagramCanvas.querySelectorAll(".diagram-card");
   cards.forEach((card) => {
     const varName = card.dataset.varName;
-    const svgEl = card.querySelector("svg");
-    if (svgEl && varName) {
-      downloadSvgElement(svgEl, `${currentFileName}_seq_${varName}.svg`);
+    const svgUrl = card.dataset.svgUrl;
+    if (svgUrl && varName) {
+      downloadSvgFromUrl(svgUrl, `${currentFileName}_seq_${varName}.svg`);
     }
   });
 });
@@ -441,7 +503,6 @@ fitWorkspaceBtn.addEventListener("click", () => {
   workspace.scrollIntoView({ behavior: "smooth", block: "start" });
 });
 
-// 境界線マウスドラッグによる画面幅リサイズ
 let isResizingPane = false;
 
 paneResizer.addEventListener("mousedown", (e) => {
@@ -474,7 +535,6 @@ window.addEventListener("mouseup", () => {
   document.body.classList.remove("resizing");
 });
 
-// 境界線ダブルクリックで初期幅（42%）へ戻す
 paneResizer.addEventListener("dblclick", () => {
   leftPane.style.flexBasis = "42%";
 });
