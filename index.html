@@ -58,15 +58,12 @@
       <pre id="error-message"></pre>
     </section>
 
-    <!-- id="workspace" を追加 -->
     <section class="workspace" id="workspace">
-      <!-- id="left-pane" を追加 -->
       <div class="pane left-pane" id="left-pane">
         <div class="pane-header">
           <h2>Cソースコード</h2>
           <div class="pane-header-actions">
             <span id="code-line-count" class="meta-info">0 行</span>
-            <!-- ワークスペースを画面ぴったりにスクロールするボタン -->
             <button type="button" id="fit-workspace-btn" class="btn btn-secondary btn-sm" title="下段を画面いっぱいに合わせる">
               画面フィット
             </button>
@@ -77,14 +74,12 @@
         </div>
       </div>
 
-      <!-- 【追加】左右ペインの境界リサイザー -->
       <div id="pane-resizer" class="pane-resizer" title="ドラッグして幅を調整（ダブルクリックで初期化）"></div>
 
       <div class="pane right-pane" id="right-pane">
         <div class="pane-header">
           <h2>シーケンス図</h2>
           <div class="diagram-controls">
-            <!-- 従来の <label for="var-select"> と <select id="var-select"> は削除 -->
             <button type="button" id="zoom-out-btn" class="btn btn-icon" title="縮小" disabled>-</button>
             <span id="zoom-level" class="zoom-text">100%</span>
             <button type="button" id="zoom-in-btn" class="btn btn-icon" title="拡大" disabled>+</button>
@@ -95,7 +90,6 @@
           </div>
         </div>
 
-        <!-- 【追加】複数変数の表示ON/OFF切り替えバー -->
         <div id="var-selector-bar" class="var-selector-bar hidden"></div>
 
         <div class="diagram-viewport" id="diagram-viewport">
