@@ -1,3 +1,4 @@
+const PLANTUML_SERVER_URL = "https://www.plantuml.com/plantuml/svg/";
 let currentSourceCode = "";
 let currentFileName = "sequence";
 let generatedDiagrams = {};
