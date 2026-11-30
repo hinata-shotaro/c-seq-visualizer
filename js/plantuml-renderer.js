@@ -1,5 +1,10 @@
 // 完全オフライン（ローカル完結）用のPlantUMLシーケンス図SVGレンダラ
+let svgMarkerUid = 0;
+
 function renderLocalSequenceSvg(pumlText) {
+  const markerUid = ++svgMarkerUid;
+  const solidMarkerId = `arrow-solid-${markerUid}`;
+  const dashMarkerId = `arrow-dash-${markerUid}`;
   const lines = pumlText.split("\n").map((l) => l.trim()).filter(Boolean);
   const participants = [];
   const participantMap = {};
@@ -44,10 +49,10 @@ function renderLocalSequenceSvg(pumlText) {
 
   const defs = document.createElementNS(svgNS, "defs");
   defs.innerHTML = `
-    <marker id="arrow-solid" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto">
+    <marker id="${solidMarkerId}" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto">
       <path d="M0,0 L0,6 L9,3 z" fill="#1e293b" />
     </marker>
-    <marker id="arrow-dash" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto">
+    <marker id="${dashMarkerId}" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto">
       <path d="M0,0 L0,6 L9,3 z" fill="#475569" />
     </marker>
   `;
@@ -171,9 +176,9 @@ function renderLocalSequenceSvg(pumlText) {
         arrow.setAttribute("stroke-width", "1.5");
         if (st.type === "ret") {
           arrow.setAttribute("stroke-dasharray", "5,3");
-          arrow.setAttribute("marker-end", "url(#arrow-dash)");
+          arrow.setAttribute("marker-end", `url(#${dashMarkerId})`);
         } else {
-          arrow.setAttribute("marker-end", "url(#arrow-solid)");
+          arrow.setAttribute("marker-end", `url(#${solidMarkerId})`);
         }
         svg.appendChild(arrow);
 
