@@ -407,19 +407,6 @@ body.resizing {
   color: #475569;
 }
 
-.diagram-viewport {
-  flex: 1;
-  overflow: auto;
-  background-color: #ffffff;
-  background-image: radial-gradient(#e2e8f0 1px, transparent 1px);
-  background-size: 16px 16px;
-  position: relative;
-  cursor: grab;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding: 18px;
-}
 
 /* 複数変数選択バー */
 /* 複数変数選択バー */
@@ -548,13 +535,6 @@ body.resizing {
   font-size: 0.82rem;
   color: #64748b;
   text-align: center;
-}
-.diagram-canvas img,
-.diagram-canvas svg {
-  max-width: none;
-  background: #ffffff;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
-  border-radius: 4px;
 }
 
 .placeholder-text {
