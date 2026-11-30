@@ -1,6 +1,8 @@
 let currentSourceCode = "";
 let currentFileName = "sequence";
 let generatedDiagrams = {};
+let allVariables = [];
+let selectedVariables = new Set(); 
 let currentZoom = 1.0;
 
 const dropZone = document.getElementById("drop-zone");
@@ -17,7 +19,11 @@ const errorMessage = document.getElementById("error-message");
 const codeViewerWrapper = document.getElementById("code-viewer-wrapper");
 const codeLineCount = document.getElementById("code-line-count");
 
-const varSelect = document.getElementById("var-select");
+const workspace = document.getElementById("workspace");
+const leftPane = document.getElementById("left-pane");
+const paneResizer = document.getElementById("pane-resizer");
+const fitWorkspaceBtn = document.getElementById("fit-workspace-btn");
+const varSelectorBar = document.getElementById("var-selector-bar");
 const diagramViewport = document.getElementById("diagram-viewport");
 const diagramCanvas = document.getElementById("diagram-canvas");
 
@@ -148,8 +154,11 @@ runBtn.addEventListener("click", async () => {
       return;
     }
 
-    populateVariableSelector(vars);
-    renderDiagramForVariable(vars[0]);
+    allVariables = vars;
+    selectedVariables = new Set(vars); 
+    renderVariableSelectorBar();
+    renderSelectedDiagrams();
+    workspace.scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (err) {
     showError("予期せぬエラーが発生しました:\n" + err.message);
   } finally {
@@ -158,35 +167,152 @@ runBtn.addEventListener("click", async () => {
   }
 });
 
-function populateVariableSelector(variables) {
-  varSelect.innerHTML = "";
-  variables.forEach((v) => {
-    const opt = document.createElement("option");
-    opt.value = v;
-    opt.textContent = `変数: ${v}`;
-    varSelect.appendChild(opt);
+function renderVariableSelectorBar() {
+  varSelectorBar.innerHTML = "";
+  if (allVariables.length === 0) {
+    varSelectorBar.classList.add("hidden");
+    return;
+  }
+
+  varSelectorBar.classList.remove("hidden");
+
+  const label = document.createElement("span");
+  label.className = "var-bar-label";
+  label.textContent = `表示変数 (${selectedVariables.size}/${allVariables.length}):`;
+  varSelectorBar.appendChild(label);
+
+  allVariables.forEach((varName) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    const isActive = selectedVariables.has(varName);
+    btn.className = `var-chip${isActive ? " active" : ""}`;
+    btn.textContent = `${isActive ? "✓ " : ""}${varName}`;
+    btn.addEventListener("click", () => {
+      if (selectedVariables.has(varName)) {
+        selectedVariables.delete(varName);
+      } else {
+        selectedVariables.add(varName);
+      }
+      renderVariableSelectorBar();
+      renderSelectedDiagrams();
+    });
+    varSelectorBar.appendChild(btn);
   });
-  varSelect.disabled = false;
-  enableDiagramControls(true);
+
+  // 一括操作ボタン（すべて表示 / すべて解除）
+  const actions = document.createElement("div");
+  actions.className = "var-bar-actions";
+
+  const showAllBtn = document.createElement("button");
+  showAllBtn.type = "button";
+  showAllBtn.className = "btn btn-secondary btn-sm";
+  showAllBtn.textContent = "すべて表示";
+  showAllBtn.disabled = selectedVariables.size === allVariables.length;
+  showAllBtn.addEventListener("click", () => {
+    selectedVariables = new Set(allVariables);
+    renderVariableSelectorBar();
+    renderSelectedDiagrams();
+  });
+
+  const clearAllBtn = document.createElement("button");
+  clearAllBtn.type = "button";
+  clearAllBtn.className = "btn btn-secondary btn-sm";
+  clearAllBtn.textContent = "すべて解除";
+  clearAllBtn.disabled = selectedVariables.size === 0;
+  clearAllBtn.addEventListener("click", () => {
+    selectedVariables.clear();
+    renderVariableSelectorBar();
+    renderSelectedDiagrams();
+  });
+
+  actions.appendChild(showAllBtn);
+  actions.appendChild(clearAllBtn);
+  varSelectorBar.appendChild(actions);
 }
 
-varSelect.addEventListener("change", (e) => {
-  const selectedVar = e.target.value;
-  if (selectedVar && generatedDiagrams[selectedVar]) {
-    renderDiagramForVariable(selectedVar);
-  }
-});
+function getOrderedSelectedVariables() {
+  return allVariables.filter((v) => selectedVariables.has(v));
+}
 
-function renderDiagramForVariable(varName) {
-  const pumlCode = generatedDiagrams[varName];
-  if (!pumlCode) return;
-
-  pumlRawText.value = pumlCode;
-  currentZoom = 1.0;
-  applyZoom();
-
+function renderSelectedDiagrams() {
+  const activeVars = getOrderedSelectedVariables();
   diagramCanvas.innerHTML = "";
-  diagramCanvas.appendChild(renderLocalSequenceSvg(pumlCode));
+
+  if (activeVars.length === 0) {
+    enableDiagramControls(false);
+    pumlRawText.value = "";
+    diagramCanvas.innerHTML =
+      '<div class="placeholder-text">上の変数ボタンをクリックして表示するシーケンス図を選択してください。</div>';
+    return;
+  }
+
+  enableDiagramControls(true);
+
+  // 表示中の変数のPUMLコードをまとめてテキストエリアへ反映
+  pumlRawText.value = activeVars
+    .map((v) => `' === 変数: ${v} ===\n${generatedDiagrams[v]}`)
+    .join("\n\n");
+
+  // 選択された変数すべてを横並びカードとして描画
+  activeVars.forEach((varName) => {
+    const pumlCode = generatedDiagrams[varName];
+    if (!pumlCode) return;
+
+    const card = document.createElement("div");
+    card.className = "diagram-card";
+    card.dataset.varName = varName;
+
+    const header = document.createElement("div");
+    header.className = "diagram-card-header";
+
+    const title = document.createElement("span");
+    title.textContent = `変数: ${varName}`;
+
+    const cardActions = document.createElement("div");
+    cardActions.className = "diagram-card-actions";
+
+    const dlPumlBtn = document.createElement("button");
+    dlPumlBtn.type = "button";
+    dlPumlBtn.className = "btn btn-secondary btn-sm";
+    dlPumlBtn.textContent = ".puml";
+    dlPumlBtn.title = `${varName} の .puml を保存`;
+    dlPumlBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const blob = new Blob([pumlCode], { type: "text/plain;charset=utf-8" });
+      triggerDownload(blob, `${currentFileName}_seq_${varName}.puml`);
+    });
+
+    const dlSvgBtn = document.createElement("button");
+    dlSvgBtn.type = "button";
+    dlSvgBtn.className = "btn btn-secondary btn-sm";
+    dlSvgBtn.textContent = "SVG";
+    dlSvgBtn.title = `${varName} の SVG を保存`;
+    dlSvgBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const svgEl = card.querySelector("svg");
+      if (svgEl) {
+        downloadSvgElement(svgEl, `${currentFileName}_seq_${varName}.svg`);
+      }
+    });
+
+    cardActions.appendChild(dlPumlBtn);
+    cardActions.appendChild(dlSvgBtn);
+    header.appendChild(title);
+    header.appendChild(cardActions);
+
+    card.appendChild(header);
+    card.appendChild(renderLocalSequenceSvg(pumlCode));
+    diagramCanvas.appendChild(card);
+  });
+
+  applyZoom();
+}
+
+function downloadSvgElement(svgEl, filename) {
+  const serializer = new XMLSerializer();
+  const svgStr = serializer.serializeToString(svgEl);
+  const blob = new Blob([svgStr], { type: "image/svg+xml;charset=utf-8" });
+  triggerDownload(blob, filename);
 }
 
 function applyZoom() {
@@ -216,6 +342,7 @@ let scrollLeftStart = 0;
 let scrollTopStart = 0;
 
 diagramViewport.addEventListener("mousedown", (e) => {
+  if (e.target.closest("button")) return;
   isPanning = true;
   startPanX = e.pageX - diagramViewport.offsetLeft;
   startPanY = e.pageY - diagramViewport.offsetTop;
@@ -244,22 +371,28 @@ copyPumlBtn.addEventListener("click", async () => {
 });
 
 downloadPumlBtn.addEventListener("click", () => {
-  const varName = varSelect.value;
-  if (!varName) return;
-  const blob = new Blob([pumlRawText.value], { type: "text/plain;charset=utf-8" });
-  triggerDownload(blob, `${currentFileName}_seq_${varName}.puml`);
+  const activeVars = getOrderedSelectedVariables();
+  if (activeVars.length === 0) return;
+
+  if (activeVars.length === 1) {
+    const v = activeVars[0];
+    const blob = new Blob([generatedDiagrams[v]], { type: "text/plain;charset=utf-8" });
+    triggerDownload(blob, `${currentFileName}_seq_${v}.puml`);
+  } else {
+    const blob = new Blob([pumlRawText.value], { type: "text/plain;charset=utf-8" });
+    triggerDownload(blob, `${currentFileName}_seq_selected.puml`);
+  }
 });
 
 downloadSvgBtn.addEventListener("click", () => {
-  const varName = varSelect.value;
-  if (!varName) return;
-  const svgEl = diagramCanvas.querySelector("svg");
-  if (svgEl) {
-    const serializer = new XMLSerializer();
-    const svgStr = serializer.serializeToString(svgEl);
-    const blob = new Blob([svgStr], { type: "image/svg+xml;charset=utf-8" });
-    triggerDownload(blob, `${currentFileName}_seq_${varName}.svg`);
-  }
+  const cards = diagramCanvas.querySelectorAll(".diagram-card");
+  cards.forEach((card) => {
+    const varName = card.dataset.varName;
+    const svgEl = card.querySelector("svg");
+    if (svgEl && varName) {
+      downloadSvgElement(svgEl, `${currentFileName}_seq_${varName}.svg`);
+    }
+  });
 });
 
 function triggerDownload(blob, filename) {
@@ -283,10 +416,14 @@ function enableDiagramControls(enabled) {
 }
 
 function resetDiagramArea() {
-  varSelect.innerHTML = '<option value="">-- 変数を選択 --</option>';
-  varSelect.disabled = true;
+  allVariables = [];
+  selectedVariables.clear();
+  varSelectorBar.innerHTML = "";
+  varSelectorBar.classList.add("hidden");
   enableDiagramControls(false);
-  diagramCanvas.innerHTML = '<div class="placeholder-text">「シーケンス図を生成（実行）」を押すとここに図が表示されます。</div>';
+  pumlRawText.value = "";
+  diagramCanvas.innerHTML =
+    '<div class="placeholder-text">「シーケンス図を生成（実行）」を押すとここに図が表示されます。</div>';
 }
 
 function showError(msg) {
@@ -298,5 +435,48 @@ function hideError() {
   errorPanel.classList.add("hidden");
   errorMessage.textContent = "";
 }
+
+// 画面フィットボタン：下段ワークスペースを画面ぴったりにスクロール
+fitWorkspaceBtn.addEventListener("click", () => {
+  workspace.scrollIntoView({ behavior: "smooth", block: "start" });
+});
+
+// 境界線マウスドラッグによる画面幅リサイズ
+let isResizingPane = false;
+
+paneResizer.addEventListener("mousedown", (e) => {
+  e.preventDefault();
+  isResizingPane = true;
+  paneResizer.classList.add("active");
+  document.body.classList.add("resizing");
+});
+
+window.addEventListener("mousemove", (e) => {
+  if (!isResizingPane) return;
+
+  const rect = workspace.getBoundingClientRect();
+  const minLeft = 220;
+  const minRight = 300;
+  const resizerWidth = paneResizer.offsetWidth || 12;
+
+  let newLeftWidth = e.clientX - rect.left - resizerWidth / 2;
+  const maxLeft = rect.width - minRight - resizerWidth;
+  newLeftWidth = Math.max(minLeft, Math.min(maxLeft, newLeftWidth));
+
+  const percent = (newLeftWidth / rect.width) * 100;
+  leftPane.style.flexBasis = `${percent}%`;
+});
+
+window.addEventListener("mouseup", () => {
+  if (!isResizingPane) return;
+  isResizingPane = false;
+  paneResizer.classList.remove("active");
+  document.body.classList.remove("resizing");
+});
+
+// 境界線ダブルクリックで初期幅（42%）へ戻す
+paneResizer.addEventListener("dblclick", () => {
+  leftPane.style.flexBasis = "42%";
+});
 
 initPythonEngine(updateRunButtonState, showError);
