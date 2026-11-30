@@ -1,3 +1,53 @@
+let pyodideInstance = null;
+let isEngineReady = false;
+
+async function initPythonEngine(onReadyCallback, onErrorCallback) {
+  const engineStatus = document.getElementById("engine-status");
+  try {
+    pyodideInstance = await loadPyodide();
+    engineStatus.textContent = "パッケージ読込中 (pycparser)...";
+    await pyodideInstance.loadPackage("micropip");
+    const micropip = pyodideInstance.pyimport("micropip");
+    await micropip.install("pycparser");
+
+    const response = await fetch("py/analyzer.py?v=" + Date.now());
+    if (!response.ok) {
+      throw new Error("py/analyzer.py の読み込みに失敗しました。");
+    }
+    const pyCode = await response.text();
+    await pyodideInstance.runPythonAsync(pyCode);
+
+    isEngineReady = true;
+    engineStatus.textContent = "準備完了 (Python + pycparser)";
+    engineStatus.className = "status-badge ready";
+    if (onReadyCallback) onReadyCallback();
+  } catch (err) {
+    engineStatus.textContent = "エンジン初期化失敗";
+    engineStatus.className = "status-badge error";
+    if (onErrorCallback) {
+      onErrorCallback("Python実行環境の初期化に失敗しました。\n詳細: " + err.message);
+    }
+  }
+}
+
+async function runCAnalysis(cSource, stdinText) {
+  pyodideInstance.globals.set("js_c_source", cSource);
+  pyodideInstance.globals.set("js_stdin_text", stdinText);
+  const jsonResultStr = await pyodideInstance.runPythonAsync(
+    "analyze_c_code(js_c_source, js_stdin_text)"
+  );
+  return JSON.parse(jsonResultStr);
+}
+
+async function runMergedPuml(cSource, stdinText, targetVarsList) {
+  pyodideInstance.globals.set("js_c_source", cSource);
+  pyodideInstance.globals.set("js_stdin_text", stdinText);
+  pyodideInstance.globals.set("js_target_vars_json", JSON.stringify(targetVarsList));
+  return await pyodideInstance.runPythonAsync(
+    "analyze_merged_puml(js_c_source, js_stdin_text, js_target_vars_json)"
+  );
+}
+
 let currentSourceCode = "";
 let currentFileName = "sequence";
 let generatedDiagrams = {};
@@ -47,18 +97,14 @@ function updateRunButtonState() {
   runBtn.disabled = !(isEngineReady && currentSourceCode.trim().length > 0);
 }
 
-/* 画面占有率切り替え処理 */
 ratioBtnGroup.addEventListener("click", (e) => {
   const btn = e.target.closest(".btn-ratio");
   if (!btn) return;
-
   ratioBtnGroup.querySelectorAll(".btn-ratio").forEach((b) => b.classList.remove("active"));
   btn.classList.add("active");
-
   const ratio = btn.dataset.ratio;
   workspace.classList.remove("single-left", "single-right");
   workspace.style.gridTemplateColumns = "";
-
   if (ratio === "100-0") {
     workspace.classList.add("single-left");
   } else if (ratio === "0-100") {
@@ -79,14 +125,11 @@ selectFileBtn.addEventListener("click", (e) => {
 });
 
 dropZone.addEventListener("click", () => fileInput.click());
-
 dropZone.addEventListener("dragover", (e) => {
   e.preventDefault();
   dropZone.classList.add("dragover");
 });
-
 dropZone.addEventListener("dragleave", () => dropZone.classList.remove("dragover"));
-
 dropZone.addEventListener("drop", (e) => {
   e.preventDefault();
   dropZone.classList.remove("dragover");
@@ -123,25 +166,19 @@ function detectScanf(code) {
 }
 
 function escapeHtml(str) {
-  return str
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
+  return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 function renderSourceCode(code) {
   const lines = code.replace(/\r\n/g, "\n").split("\n");
   codeLineCount.textContent = `${lines.length} 行`;
-
   const table = document.createElement("table");
   table.className = "code-table";
-
   lines.forEach((line, idx) => {
     const tr = document.createElement("tr");
     const tdNum = document.createElement("td");
     tdNum.className = "line-num";
     tdNum.textContent = idx + 1;
-
     const tdCode = document.createElement("td");
     tdCode.className = "line-code";
     if (typeof hljs !== "undefined") {
@@ -149,42 +186,33 @@ function renderSourceCode(code) {
     } else {
       tdCode.innerHTML = escapeHtml(line || " ");
     }
-
     tr.appendChild(tdNum);
     tr.appendChild(tdCode);
     table.appendChild(tr);
   });
-
   codeViewerWrapper.innerHTML = "";
   codeViewerWrapper.appendChild(table);
 }
 
 runBtn.addEventListener("click", async () => {
   if (!isEngineReady || !currentSourceCode) return;
-
   hideError();
   runBtn.disabled = true;
   runBtn.textContent = "解析・生成中...";
-
   try {
     const result = await runCAnalysis(currentSourceCode, stdinInput.value || "");
-
     if (result.status === "error") {
       showError(result.message);
       resetDiagramArea();
       return;
     }
-
     generatedDiagrams = result.diagrams || {};
     allVariables = result.variables || [];
-
     if (allVariables.length === 0) {
       showError("シーケンス図の対象となる変数（int, float, double）の操作が見つかりませんでした。");
       resetDiagramArea();
       return;
     }
-
-    // 初期状態では全変数をチェック済みにする（複数同時表示）
     selectedVariables = new Set(allVariables);
     buildVariableCheckboxes(allVariables);
     renderSelectedDiagrams();
@@ -198,16 +226,13 @@ runBtn.addEventListener("click", async () => {
 
 function buildVariableCheckboxes(variables) {
   varSelectorBar.innerHTML = "";
-
   variables.forEach((v) => {
     const label = document.createElement("label");
     label.className = "var-chip" + (selectedVariables.has(v) ? " checked" : "");
-
     const chk = document.createElement("input");
     chk.type = "checkbox";
     chk.value = v;
     chk.checked = selectedVariables.has(v);
-
     chk.addEventListener("change", () => {
       if (chk.checked) {
         selectedVariables.add(v);
@@ -218,15 +243,12 @@ function buildVariableCheckboxes(variables) {
       }
       renderSelectedDiagrams();
     });
-
     const span = document.createElement("span");
     span.textContent = v;
-
     label.appendChild(chk);
     label.appendChild(span);
     varSelectorBar.appendChild(label);
   });
-
   selectAllVarsBtn.disabled = false;
   clearVarsBtn.disabled = false;
 }
@@ -255,18 +277,14 @@ function syncCheckboxVisuals() {
 async function renderSelectedDiagrams() {
   const orderedSelected = allVariables.filter((v) => selectedVariables.has(v));
   selectedVarCount.textContent = `${orderedSelected.length} / ${allVariables.length} 個選択中`;
-
   if (orderedSelected.length === 0) {
     enableDiagramControls(false);
     pumlRawText.value = "";
     diagramCanvas.innerHTML = '<div class="placeholder-text">上のチェックボックスから表示したい変数を1つ以上選択してください。</div>';
     return;
   }
-
   enableDiagramControls(true);
   diagramCanvas.innerHTML = "";
-
-  // 統合モードの場合（Python側の generate_merged_puml を呼び出し）
   if (mergeDiagramsChk.checked && orderedSelected.length > 1) {
     try {
       const mergedPuml = await runMergedPuml(currentSourceCode, stdinInput.value || "", orderedSelected);
@@ -278,17 +296,12 @@ async function renderSelectedDiagrams() {
       );
       diagramCanvas.appendChild(card);
       return;
-    } catch (e) {
-      // フォールバックとして個別表示へ
-    }
+    } catch (e) {}
   }
-
-  // 個別カード並列表示
   const combinedPumlList = [];
   orderedSelected.forEach((varName) => {
     const pumlCode = generatedDiagrams[varName];
     if (!pumlCode) return;
-
     combinedPumlList.push(`' === 変数: ${varName} ===\n${pumlCode}`);
     const card = createDiagramCard(
       `変数: ${varName}`,
@@ -297,39 +310,31 @@ async function renderSelectedDiagrams() {
     );
     diagramCanvas.appendChild(card);
   });
-
   pumlRawText.value = combinedPumlList.join("\n\n");
 }
 
 function createDiagramCard(titleText, baseDownloadName, pumlCode) {
   const card = document.createElement("div");
   card.className = "diagram-card";
-
   const header = document.createElement("div");
   header.className = "diagram-card-header";
-
   const title = document.createElement("span");
   title.className = "diagram-card-title";
   title.textContent = titleText;
-
   const actions = document.createElement("div");
   actions.className = "diagram-card-actions";
-
   const btnPuml = document.createElement("button");
   btnPuml.type = "button";
   btnPuml.className = "btn btn-secondary btn-sm";
   btnPuml.textContent = ".puml";
-  btnPuml.title = "この変数のPUMLファイルを保存";
   btnPuml.addEventListener("click", () => {
     const blob = new Blob([pumlCode], { type: "text/plain;charset=utf-8" });
     triggerDownload(blob, `${baseDownloadName}.puml`);
   });
-
   const btnSvg = document.createElement("button");
   btnSvg.type = "button";
   btnSvg.className = "btn btn-secondary btn-sm";
   btnSvg.textContent = "SVG";
-  btnSvg.title = "この変数のSVG画像を保存";
   btnSvg.addEventListener("click", () => {
     const svgEl = body.querySelector("svg");
     if (svgEl) {
@@ -339,16 +344,13 @@ function createDiagramCard(titleText, baseDownloadName, pumlCode) {
       triggerDownload(blob, `${baseDownloadName}.svg`);
     }
   });
-
   actions.appendChild(btnPuml);
   actions.appendChild(btnSvg);
   header.appendChild(title);
   header.appendChild(actions);
-
   const body = document.createElement("div");
   body.className = "diagram-card-body";
   body.appendChild(renderLocalSequenceSvg(pumlCode));
-
   card.appendChild(header);
   card.appendChild(body);
   return card;
@@ -363,23 +365,16 @@ zoomInBtn.addEventListener("click", () => {
   currentZoom = Math.min(2.5, currentZoom + 0.15);
   applyZoom();
 });
-
 zoomOutBtn.addEventListener("click", () => {
   currentZoom = Math.max(0.4, currentZoom - 0.15);
   applyZoom();
 });
-
 zoomResetBtn.addEventListener("click", () => {
   currentZoom = 1.0;
   applyZoom();
 });
 
-let isPanning = false;
-let startPanX = 0;
-let startPanY = 0;
-let scrollLeftStart = 0;
-let scrollTopStart = 0;
-
+let isPanning = false, startPanX = 0, startPanY = 0, scrollLeftStart = 0, scrollTopStart = 0;
 diagramViewport.addEventListener("mousedown", (e) => {
   if (e.target.closest("button")) return;
   isPanning = true;
@@ -388,10 +383,8 @@ diagramViewport.addEventListener("mousedown", (e) => {
   scrollLeftStart = diagramViewport.scrollLeft;
   scrollTopStart = diagramViewport.scrollTop;
 });
-
 diagramViewport.addEventListener("mouseleave", () => (isPanning = false));
 diagramViewport.addEventListener("mouseup", () => (isPanning = false));
-
 diagramViewport.addEventListener("mousemove", (e) => {
   if (!isPanning) return;
   e.preventDefault();
@@ -402,7 +395,6 @@ diagramViewport.addEventListener("mousemove", (e) => {
 });
 
 togglePumlBtn.addEventListener("click", () => pumlSourceBox.classList.toggle("hidden"));
-
 copyPumlBtn.addEventListener("click", async () => {
   await navigator.clipboard.writeText(pumlRawText.value);
   copyPumlBtn.textContent = "コピー完了";
