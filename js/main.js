@@ -67,7 +67,9 @@ const errorPanel = document.getElementById("error-panel");
 const errorMessage = document.getElementById("error-message");
 
 const workspace = document.getElementById("workspace");
-const ratioBtnGroup = document.getElementById("ratio-btn-group");
+const leftPane = document.getElementById("left-pane");
+const paneResizer = document.getElementById("pane-resizer");
+const resetSplitBtn = document.getElementById("reset-split-btn");
 const mergeDiagramsChk = document.getElementById("merge-diagrams-chk");
 
 const codeViewerWrapper = document.getElementById("code-viewer-wrapper");
@@ -97,28 +99,57 @@ function updateRunButtonState() {
   runBtn.disabled = !(isEngineReady && currentSourceCode.trim().length > 0);
 }
 
-ratioBtnGroup.addEventListener("click", (e) => {
-  const btn = e.target.closest(".btn-ratio");
-  if (!btn) return;
-  ratioBtnGroup.querySelectorAll(".btn-ratio").forEach((b) => b.classList.remove("active"));
-  btn.classList.add("active");
-  const ratio = btn.dataset.ratio;
-  workspace.classList.remove("single-left", "single-right");
-  workspace.style.gridTemplateColumns = "";
-  if (ratio === "100-0") {
-    workspace.classList.add("single-left");
-  } else if (ratio === "0-100") {
-    workspace.classList.add("single-right");
-  } else {
-    const [leftPct, rightPct] = ratio.split("-").map(Number);
-    workspace.style.gridTemplateColumns = `calc(${leftPct}% - 7px) calc(${rightPct}% - 7px)`;
+// ==========================================
+// 1. PCウィンドウ風マウスドラッグによる画面幅調整
+// ==========================================
+let isResizingPane = false;
+
+paneResizer.addEventListener("mousedown", (e) => {
+  e.preventDefault();
+  isResizingPane = true;
+  workspace.classList.add("is-resizing");
+});
+
+document.addEventListener("mousemove", (e) => {
+  if (!isResizingPane) return;
+  const rect = workspace.getBoundingClientRect();
+  const styles = window.getComputedStyle(workspace);
+  const padLeft = parseFloat(styles.paddingLeft) || 0;
+  const padRight = parseFloat(styles.paddingRight) || 0;
+  const innerWidth = rect.width - padLeft - padRight;
+
+  if (innerWidth <= 0) return;
+
+  const offsetX = e.clientX - rect.left - padLeft;
+  const resizerHalf = 7;
+  const minPx = 180;
+  const maxPx = innerWidth - minPx - 14;
+
+  const clampedLeft = Math.max(minPx, Math.min(maxPx, offsetX - resizerHalf));
+  leftPane.style.flex = `0 0 ${clampedLeft}px`;
+});
+
+document.addEventListener("mouseup", () => {
+  if (isResizingPane) {
+    isResizingPane = false;
+    workspace.classList.remove("is-resizing");
   }
 });
 
+resetSplitBtn.addEventListener("click", () => {
+  leftPane.style.flex = "0 0 calc(50% - 7px)";
+});
+
+// ==========================================
+// 2. 統合表示モードの切り替え
+// ==========================================
 mergeDiagramsChk.addEventListener("change", () => {
   renderSelectedDiagrams();
 });
 
+// ==========================================
+// 3. ファイルアップロード処理
+// ==========================================
 selectFileBtn.addEventListener("click", (e) => {
   e.stopPropagation();
   fileInput.click();
@@ -194,6 +225,9 @@ function renderSourceCode(code) {
   codeViewerWrapper.appendChild(table);
 }
 
+// ==========================================
+// 4. 解析実行＆初期状態ですべての変数を選択
+// ==========================================
 runBtn.addEventListener("click", async () => {
   if (!isEngineReady || !currentSourceCode) return;
   hideError();
@@ -213,9 +247,10 @@ runBtn.addEventListener("click", async () => {
       resetDiagramArea();
       return;
     }
+    // 初期状態はすべての変数が選択されている状態にする
     selectedVariables = new Set(allVariables);
     buildVariableCheckboxes(allVariables);
-    renderSelectedDiagrams();
+    await renderSelectedDiagrams();
   } catch (err) {
     showError("予期せぬエラーが発生しました:\n" + err.message);
   } finally {
@@ -224,6 +259,9 @@ runBtn.addEventListener("click", async () => {
   }
 });
 
+// ==========================================
+// 5. 自由な組み合わせで複数選択できるチェックボックスUI
+// ==========================================
 function buildVariableCheckboxes(variables) {
   varSelectorBar.innerHTML = "";
   variables.forEach((v) => {
@@ -233,6 +271,7 @@ function buildVariableCheckboxes(variables) {
     chk.type = "checkbox";
     chk.value = v;
     chk.checked = selectedVariables.has(v);
+
     chk.addEventListener("change", () => {
       if (chk.checked) {
         selectedVariables.add(v);
@@ -243,6 +282,7 @@ function buildVariableCheckboxes(variables) {
       }
       renderSelectedDiagrams();
     });
+
     const span = document.createElement("span");
     span.textContent = v;
     label.appendChild(chk);
@@ -274,20 +314,27 @@ function syncCheckboxVisuals() {
   });
 }
 
+let renderRequestId = 0;
+
 async function renderSelectedDiagrams() {
+  const currentReq = ++renderRequestId;
   const orderedSelected = allVariables.filter((v) => selectedVariables.has(v));
   selectedVarCount.textContent = `${orderedSelected.length} / ${allVariables.length} 個選択中`;
+
   if (orderedSelected.length === 0) {
     enableDiagramControls(false);
     pumlRawText.value = "";
-    diagramCanvas.innerHTML = '<div class="placeholder-text">上のチェックボックスから表示したい変数を1つ以上選択してください。</div>';
+    diagramCanvas.innerHTML = '<div class="placeholder-text">上のチェックボックスから表示したい変数を自由に選択してください。</div>';
     return;
   }
+
   enableDiagramControls(true);
-  diagramCanvas.innerHTML = "";
+
   if (mergeDiagramsChk.checked && orderedSelected.length > 1) {
     try {
       const mergedPuml = await runMergedPuml(currentSourceCode, stdinInput.value || "", orderedSelected);
+      if (currentReq !== renderRequestId) return;
+      diagramCanvas.innerHTML = "";
       pumlRawText.value = mergedPuml;
       const card = createDiagramCard(
         `統合表示: ${orderedSelected.join(", ")}`,
@@ -298,7 +345,11 @@ async function renderSelectedDiagrams() {
       return;
     } catch (e) {}
   }
+
+  if (currentReq !== renderRequestId) return;
+  diagramCanvas.innerHTML = "";
   const combinedPumlList = [];
+
   orderedSelected.forEach((varName) => {
     const pumlCode = generatedDiagrams[varName];
     if (!pumlCode) return;
@@ -310,19 +361,24 @@ async function renderSelectedDiagrams() {
     );
     diagramCanvas.appendChild(card);
   });
+
   pumlRawText.value = combinedPumlList.join("\n\n");
 }
 
 function createDiagramCard(titleText, baseDownloadName, pumlCode) {
   const card = document.createElement("div");
   card.className = "diagram-card";
+
   const header = document.createElement("div");
   header.className = "diagram-card-header";
+
   const title = document.createElement("span");
   title.className = "diagram-card-title";
   title.textContent = titleText;
+
   const actions = document.createElement("div");
   actions.className = "diagram-card-actions";
+
   const btnPuml = document.createElement("button");
   btnPuml.type = "button";
   btnPuml.className = "btn btn-secondary btn-sm";
@@ -331,11 +387,12 @@ function createDiagramCard(titleText, baseDownloadName, pumlCode) {
     const blob = new Blob([pumlCode], { type: "text/plain;charset=utf-8" });
     triggerDownload(blob, `${baseDownloadName}.puml`);
   });
-  const btnSvg = document.createElement("button");
-  btnSvg.type = "button";
-  btnSvg.className = "btn btn-secondary btn-sm";
-  btnSvg.textContent = "SVG";
-  btnSvg.addEventListener("click", () => {
+
+  const btnImg = document.createElement("button");
+  btnImg.type = "button";
+  btnImg.className = "btn btn-secondary btn-sm";
+  btnImg.textContent = "画像保存";
+  btnImg.addEventListener("click", () => {
     const svgEl = body.querySelector("svg");
     if (svgEl) {
       const serializer = new XMLSerializer();
@@ -344,18 +401,24 @@ function createDiagramCard(titleText, baseDownloadName, pumlCode) {
       triggerDownload(blob, `${baseDownloadName}.svg`);
     }
   });
+
   actions.appendChild(btnPuml);
-  actions.appendChild(btnSvg);
+  actions.appendChild(btnImg);
   header.appendChild(title);
   header.appendChild(actions);
+
   const body = document.createElement("div");
   body.className = "diagram-card-body";
   body.appendChild(renderLocalSequenceSvg(pumlCode));
+
   card.appendChild(header);
   card.appendChild(body);
   return card;
 }
 
+// ==========================================
+// 6. ズーム＆ドラッグパン操作
+// ==========================================
 function applyZoom() {
   diagramCanvas.style.transform = `scale(${currentZoom})`;
   zoomLevelText.textContent = `${Math.round(currentZoom * 100)}%`;
@@ -394,6 +457,9 @@ diagramViewport.addEventListener("mousemove", (e) => {
   diagramViewport.scrollTop = scrollTopStart - (y - startPanY);
 });
 
+// ==========================================
+// 7. コードコピー＆一括ダウンロード
+// ==========================================
 togglePumlBtn.addEventListener("click", () => pumlSourceBox.classList.toggle("hidden"));
 copyPumlBtn.addEventListener("click", async () => {
   await navigator.clipboard.writeText(pumlRawText.value);
@@ -446,7 +512,7 @@ function enableDiagramControls(enabled) {
 function resetDiagramArea() {
   allVariables = [];
   selectedVariables.clear();
-  varSelectorBar.innerHTML = '<span class="var-bar-placeholder">実行するとここに対象変数の一覧が表示されます（複数選択可）</span>';
+  varSelectorBar.innerHTML = '<span class="var-bar-placeholder">実行するとここに対象変数の一覧が表示されます（自由な組み合わせで複数選択可）</span>';
   selectedVarCount.textContent = "0 個選択中";
   selectAllVarsBtn.disabled = true;
   clearVarsBtn.disabled = true;
