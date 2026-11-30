@@ -422,6 +422,7 @@ body.resizing {
 }
 
 /* 複数変数選択バー */
+/* 複数変数選択バー */
 .var-selector-bar {
   display: flex;
   align-items: center;
@@ -476,6 +477,7 @@ body.resizing {
   gap: 6px;
 }
 
+/* 右ペイン: 横並び対応ビューポート */
 .diagram-viewport {
   flex: 1;
   overflow: auto;
@@ -503,6 +505,7 @@ body.resizing {
   transition: transform 0.1s ease-out;
 }
 
+/* 横並び時の各図カード（外部サーバーからの <img> を格納） */
 .diagram-card {
   display: flex;
   flex-direction: column;
@@ -512,6 +515,7 @@ body.resizing {
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
   flex-shrink: 0;
   overflow: hidden;
+  min-width: 240px;
 }
 
 .diagram-card-header {
@@ -532,14 +536,19 @@ body.resizing {
   gap: 4px;
 }
 
-.diagram-card svg {
+.diagram-card img {
   display: block;
   max-width: none;
   background: #ffffff;
-  box-shadow: none;
-  border-radius: 0;
+  padding: 8px;
 }
 
+.diagram-loading-msg {
+  padding: 28px 20px;
+  font-size: 0.82rem;
+  color: #64748b;
+  text-align: center;
+}
 .diagram-canvas img,
 .diagram-canvas svg {
   max-width: none;
