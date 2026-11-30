@@ -13,11 +13,16 @@ def clean_id(s):
 
 def remove_comments(text):
     pattern = r'//.*?$|/\*.*?\*/'
-    return re.sub(pattern, lambda m: ' ' * len(m.group(0)) if m.group(0).startswith('/*') else '', text, flags=re.S | re.M)
+    return re.sub(
+        pattern,
+        lambda m: ' ' * len(m.group(0)) if m.group(0).startswith('/*') else '',
+        text,
+        flags=re.S | re.M
+    )
 
 
 def preprocess_browser(txt):
-    # コメント除去
+    # ブラウザ（Pyodide）環境用プリプロセス（gcc不要）
     no_comments = remove_comments(txt)
 
     macro_defs = {}
@@ -25,18 +30,17 @@ def preprocess_browser(txt):
     processed_lines = []
 
     for line in no_comments.splitlines():
-        m = re.match(r'^[ \t]*#[ \t]*define\s+(\w+)\s+([\d.xABCDEFabcdef+-]+)', line)
+        m = re.match(r'^[ \t]*#[ \t]*define\s+(\w+)\s+([\d.xABCDEF]+)', line)
         if m:
             name, value = m.groups()
             try:
-                v_parsed = int(value, 0) if ('x' in value or 'X' in value) else (float(value) if '.' in value else int(value))
+                v_parsed = int(value, 0) if 'x' in value else (float(value) if '.' in value else int(value))
             except ValueError:
                 v_parsed = value
             macro_defs[name] = v_parsed
             macro_decls_c.append(f"const int {name} = {v_parsed};")
             processed_lines.append("")
         elif line.strip().startswith('#'):
-            # #include やその他のプリプロセッサ指令を除外
             processed_lines.append("")
         else:
             processed_lines.append(line)
@@ -46,7 +50,24 @@ def preprocess_browser(txt):
     return code, macro_defs
 
 
+def ast_to_dict(node):
+    d = {"_type": node.__class__.__name__}
+    if node.coord:
+        d["_line"] = node.coord.line
+    for a in node.attr_names:
+        d[a] = getattr(node, a)
+    kids = [(name, ast_to_dict(c)) for name, c in node.children()]
+    if kids:
+        d["_children"] = [{"_field": n, **c} for n, c in kids]
+    return d
+
+
+class InfiniteLoopException(Exception):
+    pass
+
+
 def has_target_types(ast, target_types=('int', 'float', 'double')):
+    """AST内に int, float, double のいずれかが含まれているか確認する"""
     found = False
 
     class TypeChecker(c_ast.NodeVisitor):
@@ -57,10 +78,6 @@ def has_target_types(ast, target_types=('int', 'float', 'double')):
 
     TypeChecker().visit(ast)
     return found
-
-
-class InfiniteLoopException(Exception):
-    pass
 
 
 class BreakException(Exception):
@@ -76,11 +93,11 @@ class EventRecorder(c_ast.NodeVisitor):
         self.generator = c_generator.CGenerator()
         self.events = []
         self.all_variables = set()
-        self.functions = {}
+        self.functions = {}              # 関数名 -> node
         self.scope_stack = []
         self.instance_stack = ["main"]
         self.global_call_id = 0
-        self.is_running = False
+        self.is_running = False          # 本番実行中フラグ
         self.last_return_value = 0
         self.has_return_expr = False
         self.return_triggered = False
@@ -88,7 +105,7 @@ class EventRecorder(c_ast.NodeVisitor):
         self.continue_triggered = False
         self.current_line = None
         self.enums = {}
-        self.max_loop_iterations = 10000
+        self.max_loop_iterations = 10000  # 無限ループ判定用の最大反復回数
 
     def get_current_inst(self):
         return self.instance_stack[-1]
@@ -120,7 +137,10 @@ class EventRecorder(c_ast.NodeVisitor):
     def _get_base_var(self, node):
         curr = node
         while isinstance(curr, (c_ast.ArrayRef, c_ast.StructRef)):
-            curr = curr.name
+            if isinstance(curr, c_ast.ArrayRef):
+                curr = curr.name
+            elif isinstance(curr, c_ast.StructRef):
+                curr = curr.name
         if isinstance(curr, c_ast.ID):
             return curr.name
         return self.generator.visit(node)
@@ -144,9 +164,9 @@ class EventRecorder(c_ast.NodeVisitor):
             return None
         if isinstance(node, c_ast.Constant):
             if node.type == 'int':
-                return int(node.value, 0)
+                return int(node.value)
             if node.type in ['double', 'float']:
-                return float(node.value.rstrip('fFlL'))
+                return float(node.value)
             return node.value.strip('"').strip("'")
 
         if isinstance(node, c_ast.ID):
@@ -160,6 +180,7 @@ class EventRecorder(c_ast.NodeVisitor):
                     found = True
                     break
 
+            # マクロ定数は独立した変数としては図示せず、置換後の定数として扱う
             if not found and node.name in self.enums:
                 return self.enums[node.name]
 
@@ -267,24 +288,24 @@ class EventRecorder(c_ast.NodeVisitor):
             return 0
         f_name = node.name.name if isinstance(node.name, c_ast.ID) else self._evaluate(node.name)
 
+        # 手順: scanf (actor -> user: input, user活性化 -> user <-- actor: 値, user非活性化 -> actor -> 変数: <<assign>>変数名=値)
         if f_name == "scanf":
-            if not node.args or len(node.args.exprs) < 2:
-                return 0
-            for arg in node.args.exprs[1:]:
-                target_var = self._get_base_var(arg.expr if isinstance(arg, c_ast.UnaryOp) else arg)
-                token = self._read_next_stdin_token()
+            arg2 = node.args.exprs[1]
+            target_var = self._get_base_var(arg2.expr if isinstance(arg2, c_ast.UnaryOp) else arg2)
+            input_val = sys.stdin.readline().strip()
+            try:
+                val = int(input_val)
+            except ValueError:
                 try:
-                    val = int(token)
+                    val = float(input_val)
                 except ValueError:
-                    try:
-                        val = float(token)
-                    except ValueError:
-                        val = token
-                curr_inst = self.get_current_inst()
-                self.record('scanf_input', curr_inst, target_var, val, curr_inst)
-                self._update_memory(target_var, val, 'assign')
-            return 1
+                    val = input_val
+            curr_inst = self.get_current_inst()
+            self.record('scanf_input', curr_inst, target_var, val, curr_inst)
+            self._update_memory(target_var, val, 'assign')
+            return val
 
+        # 手順: printf (actor -> 対象変数: get, 変数 <-- actor: 値)
         if f_name == "printf":
             if node.args and len(node.args.exprs) > 1:
                 for arg in node.args.exprs[1:]:
@@ -305,6 +326,7 @@ class EventRecorder(c_ast.NodeVisitor):
                     if isinstance(p, c_ast.Decl):
                         params.append(p.name)
 
+            # 関数呼び出し (call) イベントを記録: 手順「関数名()」
             self.events.append({
                 'seq': len(self.events),
                 'line': self.current_line,
@@ -352,6 +374,7 @@ class EventRecorder(c_ast.NodeVisitor):
             self.return_triggered = old_rt
             self.has_return_expr = old_has_ret
 
+            # 関数復帰 (func_ret) イベントを記録: returnがあれば値、なければ空文字
             ret_lbl = str(ret_val) if ret_val is not None else ""
             self.events.append({
                 'seq': len(self.events),
@@ -369,18 +392,6 @@ class EventRecorder(c_ast.NodeVisitor):
             self._evaluate(a, draw_get=True)
         self.last_return_value = 0
         return 0
-
-    def _read_next_stdin_token(self):
-        # 空白・改行区切りで1トークンずつ読み出す（入力不足時は "0" を返す）
-        if not hasattr(self, '_stdin_tokens'):
-            raw = sys.stdin.read()
-            self._stdin_tokens = raw.split()
-            self._stdin_idx = 0
-        if self._stdin_idx < len(self._stdin_tokens):
-            val = self._stdin_tokens[self._stdin_idx]
-            self._stdin_idx += 1
-            return val
-        return "0"
 
     def visit_Decl(self, node):
         if self.is_running:
@@ -404,6 +415,7 @@ class EventRecorder(c_ast.NodeVisitor):
             if node.init:
                 val = self._evaluate(node.init, draw_get=True)
 
+            # ローカル変数ごとに固有の ID を割り当て
             var_inst_id = f"{var_name}_{clean_id(curr_inst)}"
             self.scope_stack[-1][var_name] = val
             self.scope_stack[-1][f"__id_{var_name}__"] = var_inst_id
@@ -418,6 +430,7 @@ class EventRecorder(c_ast.NodeVisitor):
         if not self.is_running or self.return_triggered:
             return
 
+        # 通常代入 / 複合代入
         target_var = self._get_base_var(node.lvalue)
         if node.op != '=':
             self._evaluate(node.lvalue, draw_get=True)
@@ -648,6 +661,7 @@ class EventRecorder(c_ast.NodeVisitor):
 def generate_puml(target_var, events):
     puml = ["@startuml", "!pragma teoz true", "scale 1.2", "skinparam responseMessageBelowArrow true"]
 
+    # 1. 対象変数 (target_var) を直接操作している関数を抽出
     active_actor_ids = set()
     for ev in events:
         if ev.get('tgt') == target_var and ev.get('type') in ['bind', 'assign', 'compute', 'get', 'destroy', 'scanf_input']:
@@ -655,6 +669,7 @@ def generate_puml(target_var, events):
             if src:
                 active_actor_ids.add(src)
 
+    # 2. 対象変数を操作した関数へ到達する Call/Return 経路上のアクターのみを保持
     related_actors = set(active_actor_ids)
     changed = True
     while changed:
@@ -667,6 +682,7 @@ def generate_puml(target_var, events):
                     related_actors.add(caller)
                     changed = True
 
+    # 3. 宣言する有効アクター (main -> user -> 呼び出される順番の関数)
     valid_actors = ["main"]
     has_scanf = any(ev.get('type') == 'scanf_input' and ev.get('tgt') == target_var for ev in events)
     if has_scanf:
@@ -677,10 +693,12 @@ def generate_puml(target_var, events):
         if s and s in related_actors and s not in valid_actors:
             valid_actors.append(s)
 
+    # アクター宣言 (表示名は # 以降を削除)
     for act in valid_actors:
         display_name = act.split('#')[0]
         puml.append(f'actor "{display_name}" as {clean_id(act)}')
 
+    # 4. 対象変数の各インスタンス用レーンを収集
     var_instances = []
     for ev in events:
         if ev.get('tgt') == target_var and ev.get('var_inst_id'):
@@ -693,8 +711,21 @@ def generate_puml(target_var, events):
 
     puml.append("activate main")
     active_vars = set()
-    default_v_alias = clean_id(var_instances[0]) if var_instances else clean_id(target_var)
 
+    # 同期用基準レーン（宣言済みの最も右にある変数レーン、なければ main）
+    sync_lane = clean_id(var_instances[0]) if var_instances else "main"
+    default_v_alias = sync_lane
+
+    def emit_hidden_roundtrip(actor_alias):
+        """他変数操作1回分（要求 -> と応答 <-- の2本分）の時間を hidden 矢印で進める"""
+        if sync_lane != actor_alias:
+            puml.append(f'{actor_alias} -[hidden]> {sync_lane} : ""')
+            puml.append(f'{actor_alias} <[hidden]- {sync_lane} : ""')
+        else:
+            puml.append(f'{actor_alias} -[hidden]> {actor_alias} : ""')
+            puml.append(f'{actor_alias} <[hidden]- {actor_alias} : ""')
+
+    # 5. 時系列完全同期ループ（全イベントで同じ行数・枠構造を出力）
     for ev in events:
         etype = ev.get('type')
         src = ev.get('src', 'main')
@@ -705,80 +736,94 @@ def generate_puml(target_var, events):
         sync_src = clean_id(src) if src in valid_actors else "main"
         clean_tgt = clean_id(tgt) if tgt else ""
 
+        # A. 関数呼び出し・復帰メッセージ
         if etype == 'call':
             if src in related_actors and tgt in related_actors:
                 puml.append(f"{sync_src} -> {clean_tgt} ++ : {lbl}")
             else:
-                puml.append(f"{sync_src} -[hidden]> {sync_src} : \"\"")
+                if sync_lane != sync_src:
+                    puml.append(f'{sync_src} -[hidden]> {sync_lane} : ""')
+                else:
+                    puml.append(f'{sync_src} -[hidden]> {sync_src} : ""')
+
         elif etype == 'func_ret':
             if src in related_actors and tgt in related_actors:
                 ret_text = f" : {lbl}" if lbl else ""
                 puml.append(f"{clean_tgt} <-- {sync_src} --{ret_text}")
             else:
-                puml.append(f"{sync_src} -[hidden]> {sync_src} : \"\"")
+                if sync_lane != sync_src:
+                    puml.append(f'{sync_src} <[hidden]- {sync_lane} : ""')
+                else:
+                    puml.append(f'{sync_src} <[hidden]- {sync_src} : ""')
 
+        # B. 制御構造（全図で枠の高さを揃えるため常に出力）
         elif etype == 'if_start':
-            if src in related_actors:
-                puml.append(f'group if [{lbl}]')
+            puml.append(f'group if [{lbl}]')
         elif etype == 'else_if':
-            if src in related_actors:
-                puml.append(f'else else-if: {lbl}')
+            puml.append(f'else else-if: {lbl}')
         elif etype == 'if_else':
-            if src in related_actors:
-                puml.append('else else')
+            puml.append('else else')
         elif etype == 'if_end':
-            if src in related_actors:
-                puml.append('end')
+            puml.append('end')
         elif etype == 'switch_start':
-            if src in related_actors:
-                puml.append(f'group switch [{lbl}]')
+            puml.append(f'group switch [{lbl}]')
         elif etype == 'case_start':
-            if src in related_actors:
-                puml.append(f'group case [{tgt}]')
+            puml.append(f'group case [{tgt}]')
         elif etype == 'switch_end':
-            if src in related_actors:
-                puml.append('end')
+            puml.append('end')
         elif etype == 'loop_start':
-            if src in related_actors:
-                puml.append(f'group {tgt} [{lbl}]')
+            puml.append(f'group {tgt} [{lbl}]')
         elif etype == 'loop_end':
-            if src in related_actors:
-                puml.append('end')
+            puml.append('end')
 
-        else:
+        # C. 変数操作
+        elif etype == 'bind':
             if tgt == target_var:
                 v_inst_id = ev.get('var_inst_id')
                 v_alias = clean_id(v_inst_id) if v_inst_id else default_v_alias
-
-                if etype == 'bind':
-                    puml.append(f"{sync_src} -> {v_alias} ** : <<bind>> {tgt}")
-                    puml.append(f"{sync_src} <-- {v_alias} : @{target_var}")
-
-                elif etype == 'scanf_input':
-                    puml.append(f"{sync_src} -> user : input")
-                    puml.append("activate user")
-                    puml.append(f"{sync_src} <-- user : {val}")
-                    puml.append("deactivate user")
-
-                elif etype in ['assign', 'compute']:
-                    puml.append(f"{sync_src} -> {v_alias} : <<{etype}>> {tgt}={val}")
-                    if v_alias not in active_vars:
-                        puml.append(f"activate {v_alias}")
-                        active_vars.add(v_alias)
-                    puml.append(f"{sync_src} <-- {v_alias} : {val}")
-
-                elif etype == 'get':
-                    puml.append(f"{sync_src} -> {v_alias} : get")
-                    puml.append(f"{sync_src} <-- {v_alias} : {val}")
-
-                elif etype == 'destroy':
-                    if v_alias in active_vars:
-                        puml.append(f"deactivate {v_alias}")
-                        puml.append(f"destroy {v_alias}")
-                        active_vars.remove(v_alias)
+                puml.append(f"{sync_src} -> {v_alias} ** : <<bind>> {tgt}")
+                puml.append(f"{sync_src} <-- {v_alias} : @{target_var}")
             else:
-                if var_instances and etype in ['assign', 'compute', 'get', 'bind']:
-                    puml.append(f"{sync_src} -[hidden]> {default_v_alias} : \"\"")
+                emit_hidden_roundtrip(sync_src)
+
+        elif etype == 'scanf_input':
+            if tgt == target_var:
+                puml.append(f"{sync_src} -> user : input")
+                puml.append("activate user")
+                puml.append(f"{sync_src} <-- user : {val}")
+                puml.append("deactivate user")
+            else:
+                emit_hidden_roundtrip(sync_src)
+
+        elif etype in ['assign', 'compute']:
+            if tgt == target_var:
+                v_inst_id = ev.get('var_inst_id')
+                v_alias = clean_id(v_inst_id) if v_inst_id else default_v_alias
+                puml.append(f"{sync_src} -> {v_alias} : <<{etype}>> {tgt}={val}")
+                if v_alias not in active_vars:
+                    puml.append(f"activate {v_alias}")
+                    active_vars.add(v_alias)
+                puml.append(f"{sync_src} <-- {v_alias} : {val}")
+            else:
+                emit_hidden_roundtrip(sync_src)
+
+        elif etype == 'get':
+            if tgt == target_var:
+                v_inst_id = ev.get('var_inst_id')
+                v_alias = clean_id(v_inst_id) if v_inst_id else default_v_alias
+                puml.append(f"{sync_src} -> {v_alias} : get")
+                puml.append(f"{sync_src} <-- {v_alias} : {val}")
+            else:
+                emit_hidden_roundtrip(sync_src)
+
+        elif etype == 'destroy':
+            if tgt == target_var:
+                v_inst_id = ev.get('var_inst_id')
+                v_alias = clean_id(v_inst_id) if v_inst_id else default_v_alias
+                if v_alias in active_vars:
+                    puml.append(f"deactivate {v_alias}")
+                    puml.append(f"destroy {v_alias}")
+                    active_vars.remove(v_alias)
 
     puml.append("@enduml")
     return "\n".join(puml)
@@ -811,6 +856,7 @@ def analyze_c_code(c_source, stdin_text=""):
             if isinstance(ext, c_ast.FuncDef):
                 recorder.functions[ext.decl.name] = ext
 
+        # シミュレーション実行
         recorder.is_running = True
 
         if "main" in recorder.functions:
