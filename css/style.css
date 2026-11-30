@@ -10,10 +10,9 @@ body {
   color: #1f2937;
   display: flex;
   flex-direction: column;
-  min-height: 100vh; /* height: 100vh から変更 */
+  min-height: 100vh;
 }
 
-/* リサイズドラッグ中のテキスト選択防止 */
 body.resizing {
   user-select: none;
   cursor: col-resize;
@@ -275,11 +274,11 @@ body.resizing {
   gap: 0;
   height: calc(100vh - 20px);
   min-height: 480px;
-  scroll-margin-top: 10px; /* scrollIntoView時の上余白 */
+  scroll-margin-top: 10px;
 }
 
 .left-pane {
-  flex: 0 0 42%; /* 初期幅42%（JSで自由に変更） */
+  flex: 0 0 42%;
   min-width: 220px;
 }
 
@@ -288,7 +287,6 @@ body.resizing {
   min-width: 300px;
 }
 
-/* 境界ドラッグリサイザー */
 .pane-resizer {
   width: 12px;
   flex: 0 0 12px;
@@ -478,7 +476,6 @@ body.resizing {
   gap: 6px;
 }
 
-/* 右ペイン: 横並び対応ビューポート */
 .diagram-viewport {
   flex: 1;
   overflow: auto;
@@ -489,7 +486,7 @@ body.resizing {
   cursor: grab;
   display: flex;
   align-items: flex-start;
-  justify-content: flex-start; /* centerだと横幅超過時に左端が見切れるため変更 */
+  justify-content: flex-start;
   padding: 18px;
 }
 
@@ -502,11 +499,10 @@ body.resizing {
   flex-direction: row;
   align-items: flex-start;
   gap: 18px;
-  transform-origin: top left; /* 複数横並び＋拡大時の見切れ防止 */
+  transform-origin: top left;
   transition: transform 0.1s ease-out;
 }
 
-/* 横並び時の各図カード */
 .diagram-card {
   display: flex;
   flex-direction: column;
