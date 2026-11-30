@@ -10,7 +10,7 @@ async function initPythonEngine(onReadyCallback, onErrorCallback) {
     const micropip = pyodideInstance.pyimport("micropip");
     await micropip.install("pycparser");
 
-    const response = await fetch("py/analyzer.py");
+    const response = await fetch("py/analyzer.py?v=4");
     if (!response.ok) {
       throw new Error("py/analyzer.py の読み込みに失敗しました。");
     }
