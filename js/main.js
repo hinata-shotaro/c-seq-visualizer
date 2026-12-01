@@ -23,7 +23,6 @@ const codeLineCount = document.getElementById("code-line-count");
 const workspace = document.getElementById("workspace");
 const leftPane = document.getElementById("left-pane");
 const paneResizer = document.getElementById("pane-resizer");
-const fitWorkspaceBtn = document.getElementById("fit-workspace-btn");
 const varSelectorBar = document.getElementById("var-selector-bar");
 const diagramViewport = document.getElementById("diagram-viewport");
 const diagramCanvas = document.getElementById("diagram-canvas");
@@ -498,11 +497,6 @@ function hideError() {
   errorPanel.classList.add("hidden");
   errorMessage.textContent = "";
 }
-
-// 画面フィットボタン：下段ワークスペースを画面ぴったりにスクロール
-fitWorkspaceBtn.addEventListener("click", () => {
-  workspace.scrollIntoView({ behavior: "smooth", block: "start" });
-});
 
 let isResizingPane = false;
 
