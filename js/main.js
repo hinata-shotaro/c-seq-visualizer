@@ -32,13 +32,6 @@ const zoomOutBtn = document.getElementById("zoom-out-btn");
 const zoomResetBtn = document.getElementById("zoom-reset-btn");
 const zoomLevelText = document.getElementById("zoom-level");
 
-const togglePumlBtn = document.getElementById("toggle-puml-btn");
-const downloadPumlBtn = document.getElementById("download-puml-btn");
-const downloadSvgBtn = document.getElementById("download-svg-btn");
-const pumlSourceBox = document.getElementById("puml-source-box");
-const pumlRawText = document.getElementById("puml-raw-text");
-const copyPumlBtn = document.getElementById("copy-puml-btn");
-
 function updateRunButtonState() {
   runBtn.disabled = !(isEngineReady && currentSourceCode.trim().length > 0);
 }
@@ -240,35 +233,6 @@ function renderVariableSelectorBar() {
     });
     varSelectorBar.appendChild(btn);
   });
-
-  const actions = document.createElement("div");
-  actions.className = "var-bar-actions";
-
-  const showAllBtn = document.createElement("button");
-  showAllBtn.type = "button";
-  showAllBtn.className = "btn btn-secondary btn-sm";
-  showAllBtn.textContent = "すべて表示";
-  showAllBtn.disabled = selectedVariables.size === allVariables.length;
-  showAllBtn.addEventListener("click", () => {
-    selectedVariables = new Set(allVariables);
-    renderVariableSelectorBar();
-    renderSelectedDiagrams();
-  });
-
-  const clearAllBtn = document.createElement("button");
-  clearAllBtn.type = "button";
-  clearAllBtn.className = "btn btn-secondary btn-sm";
-  clearAllBtn.textContent = "すべて解除";
-  clearAllBtn.disabled = selectedVariables.size === 0;
-  clearAllBtn.addEventListener("click", () => {
-    selectedVariables.clear();
-    renderVariableSelectorBar();
-    renderSelectedDiagrams();
-  });
-
-  actions.appendChild(showAllBtn);
-  actions.appendChild(clearAllBtn);
-  varSelectorBar.appendChild(actions);
 }
 
 function getOrderedSelectedVariables() {
@@ -281,17 +245,12 @@ function renderSelectedDiagrams() {
 
   if (activeVars.length === 0) {
     enableDiagramControls(false);
-    pumlRawText.value = "";
     diagramCanvas.innerHTML =
       '<div class="placeholder-text">上の変数ボタンをクリックして表示するシーケンス図を選択してください。</div>';
     return;
   }
 
   enableDiagramControls(true);
-
-  pumlRawText.value = activeVars
-    .map((v) => `' === 変数: ${v} ===\n${generatedDiagrams[v]}`)
-    .join("\n\n");
 
   activeVars.forEach((varName) => {
     const pumlCode = generatedDiagrams[varName];
@@ -472,9 +431,6 @@ function enableDiagramControls(enabled) {
   zoomInBtn.disabled = !enabled;
   zoomOutBtn.disabled = !enabled;
   zoomResetBtn.disabled = !enabled;
-  togglePumlBtn.disabled = !enabled;
-  downloadPumlBtn.disabled = !enabled;
-  downloadSvgBtn.disabled = !enabled;
 }
 
 function resetDiagramArea() {
@@ -483,7 +439,6 @@ function resetDiagramArea() {
   varSelectorBar.innerHTML = "";
   varSelectorBar.classList.add("hidden");
   enableDiagramControls(false);
-  pumlRawText.value = "";
   diagramCanvas.innerHTML =
     '<div class="placeholder-text">「シーケンス図を生成（実行）」を押すとここに図が表示されます。</div>';
 }
