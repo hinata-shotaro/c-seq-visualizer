@@ -312,12 +312,6 @@ body.resizing {
   height: 64px;
 }
 
-.pane-header-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
 .pane {
   background: #ffffff;
   border: 1px solid #e2e8f0;
@@ -408,8 +402,6 @@ body.resizing {
 }
 
 
-/* 複数変数選択バー */
-/* 複数変数選択バー */
 .var-selector-bar {
   display: flex;
   align-items: center;
