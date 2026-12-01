@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Cソースコード シーケンス図生成ツール</title>
-  <link rel="stylesheet" href="css/style.css" />
+  <title>Cソースコード シーケンス図可視化ツール</title>
+  <link rel="stylesheet" href="css/style.css?v=7" />
   <!-- Highlight.js (C言語シンタックスハイライト) -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
@@ -17,47 +17,35 @@
   <header class="app-header">
     <div class="header-title">
       <h1>Cソースコード シーケンス図可視化ツール</h1>
-      <span id="engine-status" class="status-badge loading">Pythonエンジン初期化中...</span>
+      <span id="engine-status" class="status-badge status-loading">Pythonエンジン初期化中...</span>
     </div>
     <p class="header-desc">
-      C言語ソースコード（<code>.c</code>）を解析・シミュレーション実行し、<strong>変数ごとのライフサイクルおよび制御フローのシーケンス図（PlantUML）</strong>を自動生成します。（対象型: <code>int</code>, <code>float</code>, <code>double</code> / 無限ループ上限: 10,000回 / ブラウザ内処理・コード外部送信なし）
+      ブラウザ内でCコードを構文解析・シミュレーションし、変数ごとのシーケンス図を生成します（対象型: int, float, double / 無限ループ上限: 10,000回 / ソースコードの外部送信なし）
     </p>
   </header>
 
-  <main class="container">
+  <main class="main-container">
     <section class="control-panel">
-      <div class="upload-box" id="drop-zone">
-        <input type="file" id="file-input" accept=".c,.txt" hidden />
-        <div class="upload-content-inline">
-          <button type="button" id="select-file-btn" class="btn btn-secondary btn-sm">ファイルを選択</button>
-          <span class="upload-inline-hint">または <strong>.c</strong> をドラッグ＆ドロップ</span>
-          <span id="file-name-display" class="file-name">未選択</span>
-        </div>
+      <div id="drop-zone" class="drop-zone">
+        <input type="file" id="c-file-input" accept=".c,.txt" hidden />
+        <label for="c-file-input" class="btn btn-secondary">ファイルを選択</label>
+        <span id="file-name-display" class="file-name">未選択（.c ファイルをドラッグ＆ドロップ可）</span>
       </div>
 
-      <div class="stdin-box">
+      <div class="stdin-group">
         <div class="stdin-header">
-          <label for="stdin-input"><code>scanf</code> 入力値:</label>
+          <label for="stdin-input">scanf 入力値（空白・改行区切り）</label>
           <span id="scanf-badge" class="scanf-badge hidden">scanf 検出</span>
         </div>
-        <textarea
-          id="stdin-input"
-          rows="2"
-          placeholder="改行/スペース区切り (例: 10 25)"
-        ></textarea>
+        <textarea id="stdin-input" rows="2" placeholder="例: 10 20"></textarea>
       </div>
 
-      <div class="action-box">
-        <button type="button" id="run-btn" class="btn btn-primary" disabled>
-          シーケンス図を生成（実行）
-        </button>
+      <div class="action-group">
+        <button type="button" id="run-btn" class="btn btn-primary" disabled>シーケンス図を生成（実行）</button>
       </div>
     </section>
 
-    <section id="error-panel" class="error-panel hidden">
-      <strong>エラーが発生しました:</strong>
-      <pre id="error-message"></pre>
-    </section>
+    <div id="error-panel" class="error-panel hidden"></div>
 
     <section class="workspace" id="workspace">
       <div class="pane left-pane" id="left-pane">
@@ -69,8 +57,8 @@
           <div class="placeholder-text">Cファイルをアップロードするとここにコードが表示されます。</div>
         </div>
       </div>
-      
-      <div id="pane-resizer" class="pane-resizer" title="ドラッグして幅を調整（ダブルクリックで初期化）"></div>
+
+      <div class="pane-resizer" id="pane-resizer" title="ドラッグで幅を調整（ダブルクリックでリセット）"></div>
 
       <div class="pane right-pane" id="right-pane">
         <div class="pane-header">
@@ -91,19 +79,10 @@
           </div>
         </div>
       </div>
-
-        <div id="puml-source-box" class="puml-source-box hidden">
-          <div class="puml-source-header">
-            <span>PlantUML ソースコード</span>
-            <button type="button" id="copy-puml-btn" class="btn btn-secondary btn-sm">コピー</button>
-          </div>
-          <textarea id="puml-raw-text" readonly></textarea>
-        </div>
-      </div>
     </section>
   </main>
 
-  <script src="js/pyodide-bridge.js?v=6"></script>
-  <script src="js/main.js?v=6"></script>
+  <script src="js/pyodide-bridge.js?v=7"></script>
+  <script src="js/main.js?v=7"></script>
 </body>
 </html>
