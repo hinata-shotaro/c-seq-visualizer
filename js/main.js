@@ -268,6 +268,7 @@ function renderSelectedDiagrams() {
 
     const title = document.createElement("span");
     title.textContent = `変数: ${varName}`;
+    header.appendChild(title);
 
     const cardActions = document.createElement("div");
     cardActions.className = "diagram-card-actions";
@@ -380,40 +381,6 @@ diagramViewport.addEventListener("mousemove", (e) => {
   const y = e.pageY - diagramViewport.offsetTop;
   diagramViewport.scrollLeft = scrollLeftStart - (x - startPanX);
   diagramViewport.scrollTop = scrollTopStart - (y - startPanY);
-});
-
-togglePumlBtn.addEventListener("click", () => pumlSourceBox.classList.toggle("hidden"));
-
-copyPumlBtn.addEventListener("click", async () => {
-  await navigator.clipboard.writeText(pumlRawText.value);
-  copyPumlBtn.textContent = "コピー完了";
-  setTimeout(() => (copyPumlBtn.textContent = "コピー"), 1500);
-});
-
-// 246〜263行目の保存ボタンを書き換え
-downloadPumlBtn.addEventListener("click", () => {
-  const activeVars = getOrderedSelectedVariables();
-  if (activeVars.length === 0) return;
-
-  if (activeVars.length === 1) {
-    const v = activeVars[0];
-    const blob = new Blob([generatedDiagrams[v]], { type: "text/plain;charset=utf-8" });
-    triggerDownload(blob, `${currentFileName}_seq_${v}.puml`);
-  } else {
-    const blob = new Blob([pumlRawText.value], { type: "text/plain;charset=utf-8" });
-    triggerDownload(blob, `${currentFileName}_seq_selected.puml`);
-  }
-});
-
-downloadSvgBtn.addEventListener("click", () => {
-  const cards = diagramCanvas.querySelectorAll(".diagram-card");
-  cards.forEach((card) => {
-    const varName = card.dataset.varName;
-    const svgUrl = card.dataset.svgUrl;
-    if (svgUrl && varName) {
-      downloadSvgFromUrl(svgUrl, `${currentFileName}_seq_${varName}.svg`);
-    }
-  });
 });
 
 function triggerDownload(blob, filename) {
