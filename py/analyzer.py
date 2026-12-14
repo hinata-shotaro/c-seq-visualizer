@@ -2,6 +2,7 @@ import sys
 import io
 import re
 import json
+import math
 from pycparser import c_parser, c_ast, c_generator
 
 sys.setrecursionlimit(5000)
@@ -63,6 +64,9 @@ def ast_to_dict(node):
 
 
 class InfiniteLoopException(Exception):
+    pass
+
+class ScanfInputException(Exception):
     pass
 
 
@@ -282,6 +286,54 @@ class EventRecorder(c_ast.NodeVisitor):
             self._update_memory(target_var, nv, etype='compute')
             return nv
         return self.generic_visit(node)
+
+    def _read_next_stdin_token(self):
+        if not hasattr(self, '_stdin_tokens'):
+            raw = sys.stdin.read()
+            self._stdin_tokens = raw.split()
+            self._stdin_idx = 0
+        if self._stdin_idx < len(self._stdin_tokens):
+            val = self._stdin_tokens[self._stdin_idx]
+            self._stdin_idx += 1
+            return val
+        return "0"
+
+    def _parse_scanf_value(self, token):
+        try:
+            val = int(token)
+            if abs(val) > sys.float_info.max:
+                raise ScanfInputException(
+                    f"エラー: scanf の入力値 '{token}' が double の表現可能な範囲（±1.7976931348623157e+308）を超えています。"
+                )
+            return val
+        except ScanfInputException:
+            raise
+        except ValueError:
+            if token.lstrip('+-').isdigit():
+                raise ScanfInputException(
+                    f"エラー: scanf の入力値が double の表現可能な範囲（±1.7976931348623157e+308）を超えています。"
+                )
+            try:
+                val = float(token)
+                if math.isinf(val) or math.isnan(val) or abs(val) > sys.float_info.max:
+                    raise ScanfInputException(
+                        f"エラー: scanf の入力値 '{token}' が double の表現可能な範囲（±1.7976931348623157e+308）を超えています。"
+                    )
+                return val
+            except ScanfInputException:
+                raise
+            except ValueError:
+                return token
+
+    def check_extra_stdin_tokens(self):
+        if not hasattr(self, '_stdin_tokens'):
+            raw = sys.stdin.read()
+            self._stdin_tokens = raw.split()
+            self._stdin_idx = 0
+        if self._stdin_idx < len(self._stdin_tokens):
+            raise ScanfInputException(
+                f"エラー: scanf の入力値が多すぎます（必要な入力数: {self._stdin_idx}個、入力された値: {len(self._stdin_tokens)}個）。"
+            )
 
     def visit_FuncCall(self, node):
         if not self.is_running:
@@ -553,7 +605,7 @@ class EventRecorder(c_ast.NodeVisitor):
             self.continue_triggered = False
             if node.cond and node.cond.coord:
               self.current_line = node.cond.coord.line
-          　elif node.coord:
+            elif node.coord:
               self.current_line = node.coord.line
             if not self._evaluate(cond, draw_get=True):
                 break
@@ -587,7 +639,7 @@ class EventRecorder(c_ast.NodeVisitor):
             self.continue_triggered = False
             if node.cond and node.cond.coord:
               self.current_line = node.cond.coord.line
-          　elif node.coord:
+            elif node.coord:
               self.current_line = node.coord.line
             if not self._evaluate(node.cond, draw_get=True):
                 break
@@ -626,7 +678,7 @@ class EventRecorder(c_ast.NodeVisitor):
             self.continue_triggered = False
             if node.cond and node.cond.coord:
               self.current_line = node.cond.coord.line
-          　elif node.coord:
+            elif node.coord:
               self.current_line = node.coord.line
             if not self._evaluate(node.cond, draw_get=True):
                 break
@@ -769,23 +821,6 @@ def generate_puml(target_var, events):
 
         # B. 制御構造（全図で枠の高さを揃えるため常に出力）
         elif etype == 'if_start':
-            puml.append(f'group if [{lbl}]')
-        elif etype == 'else_if':
-            puml.append(f'else else-if: {lbl}')
-        elif etype == 'if_else':
-            puml.append('else else')
-        elif etype == 'if_end':
-            puml.append('end')
-        elif etype == 'switch_start':
-            puml.append(f'group switch [{lbl}]')
-        elif etype == 'case_start':
-            puml.append(f'group case [{tgt}]')
-        elif etype == 'switch_end':
-            puml.append('end')
-        elif etype == 'loop_start':
-            puml.append(f'group {tgt} [{lbl}]')
-        elif etype == 'loop_end':
-            puml.append('end')elif etype == 'if_start':
             puml.append(f'group if [{lbl}]')
             open_groups += 1
         elif etype == 'else_if':
@@ -946,6 +981,7 @@ def analyze_c_code(c_source, stdin_text=""):
             recorder.instance_stack = ["main"]
             recorder.scope_stack.append({'__inst_label__': 'main'})
             recorder.visit(recorder.functions["main"].body)
+            recorder.current_line = len(c_source.splitlines())
             for var in list(recorder.scope_stack[0].keys()):
                 if var != '__inst_label__' and not var.startswith('__id_'):
                     v_id = recorder.scope_stack[0].get(f"__id_{var}__")
@@ -969,7 +1005,7 @@ def analyze_c_code(c_source, stdin_text=""):
         diagrams = {}
         for var in target_vars:
             diagrams[var] = generate_puml(var, recorder.events)
-
+        steps = build_execution_steps(recorder.events, target_vars)
         return json.dumps({
             "status": "success",
             "variables": target_vars,
