@@ -538,3 +538,39 @@ body.resizing {
   font-weight: 600;
 }
 
+/* ステップ実行コントロールバー */
+.step-control-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 8px 14px;
+  background-color: #f1f5f9;
+  border-bottom: 1px solid #e2e8f0;
+  flex-shrink: 0;
+}
+
+.step-control-bar.hidden {
+  display: none;
+}
+
+.step-indicator {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: #1e293b;
+  min-width: 170px;
+  text-align: center;
+}
+
+/* 左ペイン：現在実行中の行ハイライト */
+.code-table tr.active-exec-line td {
+  background-color: #fef08a;
+  transition: background-color 0.15s ease;
+}
+
+.code-table tr.active-exec-line td.line-num {
+  background-color: #fde047;
+  color: #1e293b;
+  font-weight: 700;
+  border-left: 3px solid #eab308;
+}
