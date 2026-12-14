@@ -15,18 +15,17 @@ def remove_comments(text):
     pattern = r'//.*?$|/\*.*?\*/'
     return re.sub(
         pattern,
-        lambda m: ' ' * len(m.group(0)) if m.group(0).startswith('/*') else '',
+        lambda m: re.sub(r'[^\n]', ' ', m.group(0)) if m.group(0).startswith('/*') else '',
         text,
         flags=re.S | re.M
     )
 
 
 def preprocess_browser(txt):
-    # ブラウザ（Pyodide）環境用プリプロセス（gcc不要）
+    # 行番号が元のソースコードとズレないよう、行数を維持したまま前処理を行う
     no_comments = remove_comments(txt)
 
     macro_defs = {}
-    macro_decls_c = []
     processed_lines = []
 
     for line in no_comments.splitlines():
@@ -38,15 +37,16 @@ def preprocess_browser(txt):
             except ValueError:
                 v_parsed = value
             macro_defs[name] = v_parsed
-            macro_decls_c.append(f"const int {name} = {v_parsed};")
-            processed_lines.append("")
+            if isinstance(v_parsed, float):
+                processed_lines.append(f"const double {name} = {v_parsed};")
+            else:
+                processed_lines.append(f"const int {name} = {v_parsed};")
         elif line.strip().startswith('#'):
             processed_lines.append("")
         else:
             processed_lines.append(line)
 
-    macro_header = "\n".join(macro_decls_c) + ("\n" if macro_decls_c else "")
-    code = macro_header + "\n".join(processed_lines)
+    code = "\n".join(processed_lines)
     return code, macro_defs
 
 
@@ -312,81 +312,83 @@ class EventRecorder(c_ast.NodeVisitor):
                     self._evaluate(arg, draw_get=True)
             return 0
 
-        if f_name in self.functions:
-            caller_inst = self.get_current_inst()
-            args_vals = [self._evaluate(e, draw_get=True) for e in (node.args.exprs if node.args else [])]
+       if f_name in self.functions:
+          caller_inst = self.get_current_inst()
+          call_line = self.current_line
+          args_vals = [self._evaluate(e, draw_get=True) for e in (node.args.exprs if node.args else [])]
 
-            self.global_call_id += 1
-            inst = f"{f_name}#{self.global_call_id}"
+          self.global_call_id += 1
+          inst = f"{f_name}#{self.global_call_id}"
 
-            func_node = self.functions[f_name]
-            params = []
-            if func_node.decl.type.args and func_node.decl.type.args.params:
-                for p in func_node.decl.type.args.params:
-                    if isinstance(p, c_ast.Decl):
-                        params.append(p.name)
+          func_node = self.functions[f_name]
+          params = []
+          if func_node.decl.type.args and func_node.decl.type.args.params:
+              for p in func_node.decl.type.args.params:
+                  if isinstance(p, c_ast.Decl):
+                      params.append(p.name)
 
-            # 関数呼び出し (call) イベントを記録: 手順「関数名()」
-            self.events.append({
-                'seq': len(self.events),
-                'line': self.current_line,
-                'type': 'call',
-                'src': caller_inst,
-                'tgt': inst,
-                'val': None,
-                'lbl': f"{f_name}()"
-            })
+          self.events.append({
+              'seq': len(self.events),
+              'line': call_line,
+              'type': 'call',
+              'src': caller_inst,
+              'tgt': inst,
+              'val': None,
+              'lbl': f"{f_name}()"
+          })
 
-            l_scope = {'__inst_label__': inst}
-            for p_name, p_val in zip(params, args_vals):
-                l_scope[p_name] = p_val
+          l_scope = {'__inst_label__': inst}
+          for p_name, p_val in zip(params, args_vals):
+              l_scope[p_name] = p_val
 
-            self.instance_stack.append(inst)
-            self.scope_stack.append(l_scope)
+          self.instance_stack.append(inst)
+          self.scope_stack.append(l_scope)
 
-            for p_name in params:
-                if p_name:
-                    var_inst_id = f"{p_name}_{clean_id(inst)}"
-                    l_scope[f"__id_{p_name}__"] = var_inst_id
-                    self.all_variables.add(p_name)
-                    self.record('bind', inst, p_name, None, inst, var_inst_id=var_inst_id)
-                    self.record('assign', inst, p_name, l_scope[p_name], inst, var_inst_id=var_inst_id)
+          func_decl_line = func_node.decl.coord.line if func_node.decl.coord else call_line
+          self.current_line = func_decl_line
+          for p_name in params:
+              if p_name:
+                  var_inst_id = f"{p_name}_{clean_id(inst)}"
+                  l_scope[f"__id_{p_name}__"] = var_inst_id
+                  self.all_variables.add(p_name)
+                  self.record('bind', inst, p_name, None, inst, var_inst_id=var_inst_id)
+                  self.record('assign', inst, p_name, l_scope[p_name], inst, var_inst_id=var_inst_id)
 
-            old_rt = self.return_triggered
-            old_has_ret = self.has_return_expr
-            self.return_triggered = False
-            self.has_return_expr = False
+          old_rt = self.return_triggered
+          old_has_ret = self.has_return_expr
+          self.return_triggered = False
+          self.has_return_expr = False
 
-            self.visit(func_node.body)
-            ret_val = self.last_return_value if self.has_return_expr else None
+          self.visit(func_node.body)
+          ret_val = self.last_return_value if self.has_return_expr else None
 
-            vars_to_destroy = [
-                (n, l_scope.get(f"__id_{n}__"))
-                for n in l_scope
-                if n != '__inst_label__' and not n.startswith('__id_')
-            ]
+          vars_to_destroy = [
+              (n, l_scope.get(f"__id_{n}__"))
+              for n in l_scope
+              if n != '__inst_label__' and not n.startswith('__id_')
+          ]
 
-            for v_name, v_id in vars_to_destroy:
-                self.record('destroy', inst, v_name, None, inst, var_inst_id=v_id)
+          for v_name, v_id in vars_to_destroy:
+              self.record('destroy', inst, v_name, None, inst, var_inst_id=v_id)
 
-            self.scope_stack.pop()
-            self.instance_stack.pop()
-            self.return_triggered = old_rt
-            self.has_return_expr = old_has_ret
+          self.scope_stack.pop()
+          self.instance_stack.pop()
+          self.return_triggered = old_rt
+          self.has_return_expr = old_has_ret
 
-            # 関数復帰 (func_ret) イベントを記録: returnがあれば値、なければ空文字
-            ret_lbl = str(ret_val) if ret_val is not None else ""
-            self.events.append({
-                'seq': len(self.events),
-                'line': self.current_line,
-                'type': 'func_ret',
-                'src': inst,
-                'tgt': caller_inst,
-                'val': ret_val,
-                'lbl': ret_lbl
-            })
+          ret_lbl = str(ret_val) if ret_val is not None else ""
+          self.events.append({
+              'seq': len(self.events),
+              'line': self.current_line,
+              'type': 'func_ret',
+              'src': inst,
+              'tgt': caller_inst,
+              'val': ret_val,
+              'lbl': ret_lbl
+          })
 
-            return ret_val if ret_val is not None else 0
+          self.current_line = call_line
+          return ret_val if ret_val is not None else 0
 
         for a in (node.args.exprs if node.args else []):
             self._evaluate(a, draw_get=True)
@@ -553,6 +555,10 @@ class EventRecorder(c_ast.NodeVisitor):
                 raise InfiniteLoopException(f"エラー: 無限ループが検出されました（{node.coord.line if node.coord else '?'}行目付近のfor文）。")
             self.break_triggered = False
             self.continue_triggered = False
+            if node.cond and node.cond.coord:
+              self.current_line = node.cond.coord.line
+          　elif node.coord:
+              self.current_line = node.coord.line
             if not self._evaluate(cond, draw_get=True):
                 break
             try:
@@ -583,6 +589,10 @@ class EventRecorder(c_ast.NodeVisitor):
                 raise InfiniteLoopException(f"エラー: 無限ループが検出されました（{node.coord.line if node.coord else '?'}行目付近のwhile文）。")
             self.break_triggered = False
             self.continue_triggered = False
+            if node.cond and node.cond.coord:
+              self.current_line = node.cond.coord.line
+          　elif node.coord:
+              self.current_line = node.coord.line
             if not self._evaluate(node.cond, draw_get=True):
                 break
             try:
@@ -618,6 +628,10 @@ class EventRecorder(c_ast.NodeVisitor):
 
             self.break_triggered = False
             self.continue_triggered = False
+            if node.cond and node.cond.coord:
+              self.current_line = node.cond.coord.line
+          　elif node.coord:
+              self.current_line = node.coord.line
             if not self._evaluate(node.cond, draw_get=True):
                 break
         self.break_triggered = old_break
@@ -726,6 +740,7 @@ def generate_puml(target_var, events):
             puml.append(f'{actor_alias} <[hidden]- {actor_alias} : ""')
 
     # 5. 時系列完全同期ループ（全イベントで同じ行数・枠構造を出力）
+    open_groups = 0
     for ev in events:
         etype = ev.get('type')
         src = ev.get('src', 'main')
@@ -774,7 +789,34 @@ def generate_puml(target_var, events):
         elif etype == 'loop_start':
             puml.append(f'group {tgt} [{lbl}]')
         elif etype == 'loop_end':
-            puml.append('end')
+            puml.append('end')elif etype == 'if_start':
+            puml.append(f'group if [{lbl}]')
+            open_groups += 1
+        elif etype == 'else_if':
+            puml.append(f'else else-if: {lbl}')
+        elif etype == 'if_else':
+            puml.append('else else')
+        elif etype == 'if_end':
+            if open_groups > 0:
+                puml.append('end')
+                open_groups -= 1
+        elif etype == 'switch_start':
+            puml.append(f'group switch [{lbl}]')
+            open_groups += 1
+        elif etype == 'case_start':
+            puml.append(f'group case [{tgt}]')
+            open_groups += 1
+        elif etype == 'switch_end':
+            if open_groups > 0:
+                puml.append('end')
+                open_groups -= 1
+        elif etype == 'loop_start':
+            puml.append(f'group {tgt} [{lbl}]')
+            open_groups += 1
+        elif etype == 'loop_end':
+            if open_groups > 0:
+                puml.append('end')
+                open_groups -= 1
 
         # C. 変数操作
         elif etype == 'bind':
@@ -825,9 +867,54 @@ def generate_puml(target_var, events):
                     puml.append(f"destroy {v_alias}")
                     active_vars.remove(v_alias)
 
+    while open_groups > 0:
+        puml.append('end')
+        open_groups -= 1
+
     puml.append("@enduml")
     return "\n".join(puml)
 
+def build_execution_steps(events, target_vars):
+    """
+    アップロードされたソースコードの処理の順番（実行された行番号の順序）を記憶し、
+    各ステップに対応するシーケンス図（PlantUMLコード）をあらかじめ生成する。
+    """
+    if not events:
+        return []
+
+    structural_end_types = {'if_end', 'switch_end', 'loop_end'}
+    raw_steps = []
+
+    for idx, ev in enumerate(events):
+        etype = ev.get('type')
+        line = ev.get('line')
+
+        if etype in structural_end_types or line is None:
+            if raw_steps:
+                raw_steps[-1]["end_event_idx"] = idx + 1
+            continue
+
+        if not raw_steps or raw_steps[-1]["line"] != line:
+            raw_steps.append({
+                "line": line,
+                "end_event_idx": idx + 1
+            })
+        else:
+            raw_steps[-1]["end_event_idx"] = idx + 1
+
+    steps_output = []
+    for step_idx, st in enumerate(raw_steps):
+        sub_events = events[:st["end_event_idx"]]
+        step_diagrams = {}
+        for var in target_vars:
+            step_diagrams[var] = generate_puml(var, sub_events)
+        steps_output.append({
+            "step": step_idx + 1,
+            "line": st["line"],
+            "diagrams": step_diagrams
+        })
+
+    return steps_output
 
 def analyze_c_code(c_source, stdin_text=""):
     old_stdin = sys.stdin
