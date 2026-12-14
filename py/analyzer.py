@@ -288,107 +288,103 @@ class EventRecorder(c_ast.NodeVisitor):
             return 0
         f_name = node.name.name if isinstance(node.name, c_ast.ID) else self._evaluate(node.name)
 
-        # 手順: scanf (actor -> user: input, user活性化 -> user <-- actor: 値, user非活性化 -> actor -> 変数: <<assign>>変数名=値)
         if f_name == "scanf":
-            arg2 = node.args.exprs[1]
-            target_var = self._get_base_var(arg2.expr if isinstance(arg2, c_ast.UnaryOp) else arg2)
-            input_val = sys.stdin.readline().strip()
-            try:
-                val = int(input_val)
-            except ValueError:
-                try:
-                    val = float(input_val)
-                except ValueError:
-                    val = input_val
-            curr_inst = self.get_current_inst()
-            self.record('scanf_input', curr_inst, target_var, val, curr_inst)
-            self._update_memory(target_var, val, 'assign')
-            return val
+            if not node.args or len(node.args.exprs) < 2:
+                return 0
+            count = 0
+            for arg in node.args.exprs[1:]:
+                target_var = self._get_base_var(arg.expr if isinstance(arg, c_ast.UnaryOp) else arg)
+                token = self._read_next_stdin_token()
+                val = self._parse_scanf_value(token)
+                curr_inst = self.get_current_inst()
+                self.record('scanf_input', curr_inst, target_var, val, curr_inst)
+                self._update_memory(target_var, val, 'assign')
+                count += 1
+            return count
 
-        # 手順: printf (actor -> 対象変数: get, 変数 <-- actor: 値)
         if f_name == "printf":
             if node.args and len(node.args.exprs) > 1:
                 for arg in node.args.exprs[1:]:
                     self._evaluate(arg, draw_get=True)
             return 0
 
-       if f_name in self.functions:
-          caller_inst = self.get_current_inst()
-          call_line = self.current_line
-          args_vals = [self._evaluate(e, draw_get=True) for e in (node.args.exprs if node.args else [])]
+        if f_name in self.functions:
+            caller_inst = self.get_current_inst()
+            call_line = self.current_line
+            args_vals = [self._evaluate(e, draw_get=True) for e in (node.args.exprs if node.args else [])]
 
-          self.global_call_id += 1
-          inst = f"{f_name}#{self.global_call_id}"
+            self.global_call_id += 1
+            inst = f"{f_name}#{self.global_call_id}"
 
-          func_node = self.functions[f_name]
-          params = []
-          if func_node.decl.type.args and func_node.decl.type.args.params:
-              for p in func_node.decl.type.args.params:
-                  if isinstance(p, c_ast.Decl):
-                      params.append(p.name)
+            func_node = self.functions[f_name]
+            params = []
+            if func_node.decl.type.args and func_node.decl.type.args.params:
+                for p in func_node.decl.type.args.params:
+                    if isinstance(p, c_ast.Decl):
+                        params.append(p.name)
 
-          self.events.append({
-              'seq': len(self.events),
-              'line': call_line,
-              'type': 'call',
-              'src': caller_inst,
-              'tgt': inst,
-              'val': None,
-              'lbl': f"{f_name}()"
-          })
+            self.events.append({
+                'seq': len(self.events),
+                'line': call_line,
+                'type': 'call',
+                'src': caller_inst,
+                'tgt': inst,
+                'val': None,
+                'lbl': f"{f_name}()"
+            })
 
-          l_scope = {'__inst_label__': inst}
-          for p_name, p_val in zip(params, args_vals):
-              l_scope[p_name] = p_val
+            l_scope = {'__inst_label__': inst}
+            for p_name, p_val in zip(params, args_vals):
+                l_scope[p_name] = p_val
 
-          self.instance_stack.append(inst)
-          self.scope_stack.append(l_scope)
+            self.instance_stack.append(inst)
+            self.scope_stack.append(l_scope)
 
-          func_decl_line = func_node.decl.coord.line if func_node.decl.coord else call_line
-          self.current_line = func_decl_line
-          for p_name in params:
-              if p_name:
-                  var_inst_id = f"{p_name}_{clean_id(inst)}"
-                  l_scope[f"__id_{p_name}__"] = var_inst_id
-                  self.all_variables.add(p_name)
-                  self.record('bind', inst, p_name, None, inst, var_inst_id=var_inst_id)
-                  self.record('assign', inst, p_name, l_scope[p_name], inst, var_inst_id=var_inst_id)
+            func_decl_line = func_node.decl.coord.line if func_node.decl.coord else call_line
+            self.current_line = func_decl_line
+            for p_name in params:
+                if p_name:
+                    var_inst_id = f"{p_name}_{clean_id(inst)}"
+                    l_scope[f"__id_{p_name}__"] = var_inst_id
+                    self.all_variables.add(p_name)
+                    self.record('bind', inst, p_name, None, inst, var_inst_id=var_inst_id)
+                    self.record('assign', inst, p_name, l_scope[p_name], inst, var_inst_id=var_inst_id)
 
-          old_rt = self.return_triggered
-          old_has_ret = self.has_return_expr
-          self.return_triggered = False
-          self.has_return_expr = False
+            old_rt = self.return_triggered
+            old_has_ret = self.has_return_expr
+            self.return_triggered = False
+            self.has_return_expr = False
 
-          self.visit(func_node.body)
-          ret_val = self.last_return_value if self.has_return_expr else None
+            self.visit(func_node.body)
+            ret_val = self.last_return_value if self.has_return_expr else None
 
-          vars_to_destroy = [
-              (n, l_scope.get(f"__id_{n}__"))
-              for n in l_scope
-              if n != '__inst_label__' and not n.startswith('__id_')
-          ]
+            vars_to_destroy = [
+                (n, l_scope.get(f"__id_{n}__"))
+                for n in l_scope
+                if n != '__inst_label__' and not n.startswith('__id_')
+            ]
 
-          for v_name, v_id in vars_to_destroy:
-              self.record('destroy', inst, v_name, None, inst, var_inst_id=v_id)
+            for v_name, v_id in vars_to_destroy:
+                self.record('destroy', inst, v_name, None, inst, var_inst_id=v_id)
 
-          self.scope_stack.pop()
-          self.instance_stack.pop()
-          self.return_triggered = old_rt
-          self.has_return_expr = old_has_ret
+            self.scope_stack.pop()
+            self.instance_stack.pop()
+            self.return_triggered = old_rt
+            self.has_return_expr = old_has_ret
 
-          ret_lbl = str(ret_val) if ret_val is not None else ""
-          self.events.append({
-              'seq': len(self.events),
-              'line': self.current_line,
-              'type': 'func_ret',
-              'src': inst,
-              'tgt': caller_inst,
-              'val': ret_val,
-              'lbl': ret_lbl
-          })
+            ret_lbl = str(ret_val) if ret_val is not None else ""
+            self.events.append({
+                'seq': len(self.events),
+                'line': self.current_line,
+                'type': 'func_ret',
+                'src': inst,
+                'tgt': caller_inst,
+                'val': ret_val,
+                'lbl': ret_lbl
+            })
 
-          self.current_line = call_line
-          return ret_val if ret_val is not None else 0
+            self.current_line = call_line
+            return ret_val if ret_val is not None else 0
 
         for a in (node.args.exprs if node.args else []):
             self._evaluate(a, draw_get=True)
