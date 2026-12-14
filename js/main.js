@@ -6,6 +6,15 @@ let allVariables = [];
 let selectedVariables = new Set(); 
 let currentZoom = 1.0;
 
+let executionSteps = [];   // 処理順に記録された全ステップデータ
+let currentStepIndex = 0;  // 現在表示中のステップ（0始まり）
+let preloadedUrls = new Set();
+
+const stepControlBar = document.getElementById("step-control-bar");
+const prevStepBtn = document.getElementById("prev-step-btn");
+const nextStepBtn = document.getElementById("next-step-btn");
+const stepIndicator = document.getElementById("step-indicator");
+
 const dropZone = document.getElementById("drop-zone");
 const fileInput = document.getElementById("file-input");
 const selectFileBtn = document.getElementById("select-file-btn");
@@ -101,6 +110,7 @@ function renderSourceCode(code) {
 
   lines.forEach((line, idx) => {
     const tr = document.createElement("tr");
+    tr.dataset.line = String(idx + 1);
     const tdNum = document.createElement("td");
     tdNum.className = "line-num";
     tdNum.textContent = idx + 1;
@@ -139,17 +149,24 @@ runBtn.addEventListener("click", async () => {
     }
 
     generatedDiagrams = result.diagrams || {};
+    executionSteps = result.steps || [];
     const vars = result.variables || [];
 
-    if (vars.length === 0) {
+    if (vars.length === 0 || executionSteps.length === 0) {
       showError("シーケンス図の対象となる変数（int, float, double）の操作が見つかりませんでした。");
       resetDiagramArea();
       return;
     }
 
+    // 全ステップ×全変数のPlantUML画像URLをあらかじめ生成・キャッシュ準備
+    prepareAllStepDiagrams(executionSteps, vars);
+
     allVariables = vars;
     selectedVariables = new Set(vars);
+    currentStepIndex = 0;
+
     renderVariableSelectorBar();
+    updateStepUI();
     renderSelectedDiagrams();
 
     workspace.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -202,6 +219,102 @@ function buildPlantUmlImageUrl(pumlText) {
   return PLANTUML_SERVER_URL + encoded;
 }
 
+function prepareAllStepDiagrams(steps, vars) {
+  preloadedUrls.clear();
+  const urlsToPreload = [];
+
+  steps.forEach((stepObj) => {
+    stepObj.imageUrls = {};
+    vars.forEach((v) => {
+      const puml = stepObj.diagrams[v];
+      if (puml) {
+        const url = buildPlantUmlImageUrl(puml);
+        stepObj.imageUrls[v] = url;
+        urlsToPreload.push(url);
+      }
+    });
+  });
+
+  // サーバー負荷を抑えつつバックグラウンドで順次SVG画像をプリロード
+  let idx = 0;
+  function preloadNextBatch() {
+    const batchSize = 2;
+    for (let i = 0; i < batchSize && idx < urlsToPreload.length; i++, idx++) {
+      const url = urlsToPreload[idx];
+      if (!preloadedUrls.has(url)) {
+        preloadedUrls.add(url);
+        const img = new Image();
+        img.src = url;
+      }
+    }
+    if (idx < urlsToPreload.length) {
+      setTimeout(preloadNextBatch, 120);
+    }
+  }
+  preloadNextBatch();
+}
+
+function updateStepUI() {
+  if (executionSteps.length === 0) {
+    stepControlBar.classList.add("hidden");
+    highlightSourceLine(null);
+    return;
+  }
+
+  stepControlBar.classList.remove("hidden");
+  const currentStep = executionSteps[currentStepIndex];
+  stepIndicator.textContent = `ステップ ${currentStep.step} / ${executionSteps.length}（${currentStep.line}行目）`;
+
+  prevStepBtn.disabled = currentStepIndex <= 0;
+  nextStepBtn.disabled = currentStepIndex >= executionSteps.length - 1;
+
+  highlightSourceLine(currentStep.line);
+}
+
+function highlightSourceLine(lineNumber) {
+  const rows = codeViewerWrapper.querySelectorAll("tr");
+  rows.forEach((tr) => tr.classList.remove("active-exec-line"));
+
+  if (!lineNumber) return;
+  const targetRow = codeViewerWrapper.querySelector(`tr[data-line="${lineNumber}"]`);
+  if (targetRow) {
+    targetRow.classList.add("active-exec-line");
+    targetRow.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+}
+
+prevStepBtn.addEventListener("click", () => {
+  if (currentStepIndex > 0) {
+    currentStepIndex--;
+    updateStepUI();
+    renderSelectedDiagrams();
+  }
+});
+
+nextStepBtn.addEventListener("click", () => {
+  if (currentStepIndex < executionSteps.length - 1) {
+    currentStepIndex++;
+    updateStepUI();
+    renderSelectedDiagrams();
+  }
+});
+
+// キーボードの左右矢印キー（← / →）でもステップ操作可能にする
+window.addEventListener("keydown", (e) => {
+  if (document.activeElement === stdinInput) return;
+  if (executionSteps.length === 0) return;
+
+  if (e.key === "ArrowLeft" && currentStepIndex > 0) {
+    currentStepIndex--;
+    updateStepUI();
+    renderSelectedDiagrams();
+  } else if (e.key === "ArrowRight" && currentStepIndex < executionSteps.length - 1) {
+    currentStepIndex++;
+    updateStepUI();
+    renderSelectedDiagrams();
+  }
+});
+
 function renderVariableSelectorBar() {
   varSelectorBar.innerHTML = "";
   if (allVariables.length === 0) {
@@ -252,52 +365,25 @@ function renderSelectedDiagrams() {
 
   enableDiagramControls(true);
 
+  const currentStep = executionSteps[currentStepIndex];
+  const stepDiagrams = currentStep ? currentStep.diagrams : generatedDiagrams;
+  const stepUrls = currentStep && currentStep.imageUrls ? currentStep.imageUrls : {};
+
   activeVars.forEach((varName) => {
-    const pumlCode = generatedDiagrams[varName];
+    const pumlCode = stepDiagrams[varName];
     if (!pumlCode) return;
 
-    const imgUrl = buildPlantUmlImageUrl(pumlCode);
+    const imgUrl = stepUrls[varName] || buildPlantUmlImageUrl(pumlCode);
 
     const card = document.createElement("div");
     card.className = "diagram-card";
     card.dataset.varName = varName;
-    card.dataset.svgUrl = imgUrl;
 
     const header = document.createElement("div");
     header.className = "diagram-card-header";
-
     const title = document.createElement("span");
     title.textContent = `変数: ${varName}`;
     header.appendChild(title);
-
-    const cardActions = document.createElement("div");
-    cardActions.className = "diagram-card-actions";
-
-    const dlPumlBtn = document.createElement("button");
-    dlPumlBtn.type = "button";
-    dlPumlBtn.className = "btn btn-secondary btn-sm";
-    dlPumlBtn.textContent = ".puml";
-    dlPumlBtn.title = `${varName} の .puml を保存`;
-    dlPumlBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const blob = new Blob([pumlCode], { type: "text/plain;charset=utf-8" });
-      triggerDownload(blob, `${currentFileName}_seq_${varName}.puml`);
-    });
-
-    const dlSvgBtn = document.createElement("button");
-    dlSvgBtn.type = "button";
-    dlSvgBtn.className = "btn btn-secondary btn-sm";
-    dlSvgBtn.textContent = "SVG";
-    dlSvgBtn.title = `${varName} の SVG を保存`;
-    dlSvgBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      downloadSvgFromUrl(imgUrl, `${currentFileName}_seq_${varName}.svg`);
-    });
-
-    cardActions.appendChild(dlPumlBtn);
-    cardActions.appendChild(dlSvgBtn);
-    header.appendChild(title);
-    header.appendChild(cardActions);
 
     const loadingMsg = document.createElement("div");
     loadingMsg.className = "diagram-loading-msg";
@@ -403,8 +489,12 @@ function enableDiagramControls(enabled) {
 function resetDiagramArea() {
   allVariables = [];
   selectedVariables.clear();
+  executionSteps = [];
+  currentStepIndex = 0;
   varSelectorBar.innerHTML = "";
   varSelectorBar.classList.add("hidden");
+  stepControlBar.classList.add("hidden");
+  highlightSourceLine(null);
   enableDiagramControls(false);
   diagramCanvas.innerHTML =
     '<div class="placeholder-text">「シーケンス図を生成（実行）」を押すとここに図が表示されます。</div>';
