@@ -976,12 +976,13 @@ def analyze_c_code(c_source, stdin_text=""):
 
         # シミュレーション実行
         recorder.is_running = True
+        total_lines = len(c_source.splitlines())  
 
         if "main" in recorder.functions:
             recorder.instance_stack = ["main"]
             recorder.scope_stack.append({'__inst_label__': 'main'})
             recorder.visit(recorder.functions["main"].body)
-            recorder.current_line = len(c_source.splitlines())
+            recorder.current_line = total_lines 
             for var in list(recorder.scope_stack[0].keys()):
                 if var != '__inst_label__' and not var.startswith('__id_'):
                     v_id = recorder.scope_stack[0].get(f"__id_{var}__")
@@ -991,10 +992,13 @@ def analyze_c_code(c_source, stdin_text=""):
                 recorder.instance_stack = ["main"]
                 recorder.scope_stack = [{'__inst_label__': func_name}]
                 recorder.visit(func_node.body)
+                recorder.current_line = total_lines  # ← ② 追加（destroy を最終行に記録）
                 for var in list(recorder.scope_stack[0].keys()):
                     if var != '__inst_label__' and not var.startswith('__id_'):
                         v_id = recorder.scope_stack[0].get(f"__id_{var}__")
                         recorder.record('destroy', "main", var, None, "main", var_inst_id=v_id)
+
+        recorder.check_extra_stdin_tokens()
 
         active_vars = set([
             ev['tgt'] for ev in recorder.events
@@ -1005,13 +1009,16 @@ def analyze_c_code(c_source, stdin_text=""):
         diagrams = {}
         for var in target_vars:
             diagrams[var] = generate_puml(var, recorder.events)
-        steps = build_execution_steps(recorder.events, target_vars)
+
+        steps = build_execution_steps(recorder.events, target_vars)  # ← ③ 追加（ステップ図の生成）
+
         return json.dumps({
             "status": "success",
             "variables": target_vars,
-            "diagrams": diagrams
+            "diagrams": diagrams,
+            "steps": steps  # ← ④ 追加（JSONに steps を含める）
         }, ensure_ascii=False)
-
+        
     except InfiniteLoopException as e:
         return json.dumps({
             "status": "error",
