@@ -12,11 +12,6 @@ let executionSteps = [];
 let currentStepIndex = 0;
 let currentZoom = 1.0;
 
-// 表示モード: "code-seq" | "code-macro" | "macro-seq"
-let viewMode = "code-seq";
-let macroTransitionMode = "code-macro";
-let autoMacroTransition = true;
-
 // DOM要素
 const dropZone = document.getElementById("drop-zone");
 const fileInput = document.getElementById("file-input");
@@ -26,27 +21,17 @@ const runBtn = document.getElementById("run-btn");
 
 const entryArgsBadge = document.getElementById("entry-args-badge");
 const scanfBadge = document.getElementById("scanf-badge");
-const macroBadge = document.getElementById("macro-badge");
 const featureHint = document.getElementById("feature-hint");
 
 const errorPanel = document.getElementById("error-panel");
 const errorMessage = document.getElementById("error-message");
 
-const viewToolbar = document.getElementById("view-toolbar");
-const viewTabs = Array.from(document.querySelectorAll(".view-tab"));
-const autoMacroCheckbox = document.getElementById("auto-macro-checkbox");
-const macroTargetSelect = document.getElementById("macro-target-select");
-
 const workspace = document.getElementById("workspace");
 const leftPane = document.getElementById("left-pane");
-const leftPaneTitle = document.getElementById("left-pane-title");
 const codeLineCount = document.getElementById("code-line-count");
 const codeViewerWrapper = document.getElementById("code-viewer-wrapper");
-const leftMacroWrapper = document.getElementById("left-macro-wrapper");
 const paneResizer = document.getElementById("pane-resizer");
 
-const rightPaneTitle = document.getElementById("right-pane-title");
-const diagramControls = document.getElementById("diagram-controls");
 const varSelectorBar = document.getElementById("var-selector-bar");
 const stepControlBar = document.getElementById("step-control-bar");
 const prevStepBtn = document.getElementById("prev-step-btn");
@@ -67,7 +52,6 @@ const scanfReinputBtn = document.getElementById("scanf-reinput-btn");
 
 const diagramViewport = document.getElementById("diagram-viewport");
 const diagramCanvas = document.getElementById("diagram-canvas");
-const rightMacroWrapper = document.getElementById("right-macro-wrapper");
 
 const zoomInBtn = document.getElementById("zoom-in-btn");
 const zoomOutBtn = document.getElementById("zoom-out-btn");
@@ -127,7 +111,7 @@ async function handleFile(file) {
     fileNameDisplay.textContent = file.name;
     hideError();
     resetExecutionState();
-    renderSourceCode(currentSourceCode, {});
+    renderSourceCode(currentSourceCode);
     updateFeatureBadgesQuick(currentSourceCode);
     updateRunButtonState();
 
@@ -141,19 +125,12 @@ async function handleFile(file) {
 
 function updateFeatureBadgesQuick(code) {
   const hasScanf = /\bscanf\s*\(/.test(code);
-  const macroMatches = code.match(/^[ \t]*#[ \t]*define\s+\w+/gm) || [];
   const hasCliArgs = /\bmain\s*\(\s*int\s+\w+\s*,/.test(code);
 
   scanfBadge.classList.toggle("hidden", !hasScanf);
   entryArgsBadge.classList.toggle("hidden", !hasCliArgs);
-  if (macroMatches.length > 0) {
-    macroBadge.textContent = `#define マクロ ${macroMatches.length}件検出`;
-    macroBadge.classList.remove("hidden");
-  } else {
-    macroBadge.classList.add("hidden");
-  }
 
-  const anyBadge = hasScanf || hasCliArgs || macroMatches.length > 0;
+  const anyBadge = hasScanf || hasCliArgs;
   featureHint.classList.toggle("hidden", anyBadge);
   if (!anyBadge) {
     featureHint.textContent = "準備完了：「実行（ステップ開始）」を押してください";
@@ -174,16 +151,9 @@ async function refreshInspectInfo() {
             ? "実行時引数 (argc, argv) 検出"
             : `関数引数 (${info.entry_args.params.map((p) => p.name).join(", ")}) 検出`;
       }
-      const mCount = (info.macros || []).length;
-      macroBadge.classList.toggle("hidden", mCount === 0);
-      if (mCount > 0) {
-        macroBadge.textContent = `#define マクロ ${mCount}件検出`;
-      }
-      renderSourceCode(currentSourceCode, info.macro_usages || {});
       const anyVisible =
         !entryArgsBadge.classList.contains("hidden") ||
-        !scanfBadge.classList.contains("hidden") ||
-        !macroBadge.classList.contains("hidden");
+        !scanfBadge.classList.contains("hidden");
       featureHint.classList.toggle("hidden", anyVisible);
     }
     return info;
@@ -199,7 +169,7 @@ function escapeHtml(str) {
     .replace(/>/g, "&gt;");
 }
 
-function renderSourceCode(code, macroUsagesByLine = {}) {
+function renderSourceCode(code) {
   const lines = code.replace(/\r\n/g, "\n").split("\n");
   codeLineCount.textContent = `${lines.length} 行`;
 
@@ -210,22 +180,6 @@ function renderSourceCode(code, macroUsagesByLine = {}) {
     const lineNum = idx + 1;
     const tr = document.createElement("tr");
     tr.dataset.line = String(lineNum);
-
-    if (macroUsagesByLine && macroUsagesByLine[String(lineNum)]) {
-      tr.classList.add("has-macro-usage");
-      tr.title = "クリックしてこの行のマクロ展開図を表示";
-      tr.addEventListener("click", () => {
-        if (!analysisData) return;
-        const idxStep = executionSteps.findIndex(
-          (st) => st.line === lineNum && st.phase === "macro"
-        );
-        if (idxStep >= 0) {
-          currentStepIndex = idxStep;
-        }
-        viewMode = macroTransitionMode;
-        syncViewAndRender();
-      });
-    }
 
     const tdNum = document.createElement("td");
     tdNum.className = "line-num";
@@ -385,7 +339,6 @@ async function startOrResumeExecution(targetStepIdx, isResumeAfterScanf) {
 
     if (result.status === "error") {
       if (isResumeAfterScanf) {
-        // scanfの不正入力エラー時は直前の入力値だけ取り消し、現在ステップに留まって再入力させる
         stdinHistory.pop();
         scanfPromptError.textContent = result.message;
         scanfPromptError.classList.remove("hidden");
@@ -412,7 +365,6 @@ async function startOrResumeExecution(targetStepIdx, isResumeAfterScanf) {
     allVariables = vars;
     executionSteps = steps;
 
-    // 初回実行時は全変数を選択、継続実行時は新しく登場した変数を自動追加
     if (!isResumeAfterScanf || selectedVariables.size === 0) {
       selectedVariables = new Set(vars);
     } else {
@@ -423,12 +375,9 @@ async function startOrResumeExecution(targetStepIdx, isResumeAfterScanf) {
       });
     }
 
-    renderSourceCode(currentSourceCode, result.macro_usages || {});
-    viewToolbar.classList.remove("hidden");
-
     let nextIdx = Math.max(0, Math.min(targetStepIdx, executionSteps.length - 1));
 
-    // 同一行に連続する2つ目のscanf（例: scanf("%d %d", &a, &b)）があればすぐ次の入力待ちへ進める
+    // 同一行に連続する2つ目のscanfがあればすぐ次の入力待ちへ進める
     if (isResumeAfterScanf) {
       const completedStep = executionSteps[nextIdx];
       const followingStep = executionSteps[nextIdx + 1];
@@ -443,7 +392,6 @@ async function startOrResumeExecution(targetStepIdx, isResumeAfterScanf) {
     }
 
     currentStepIndex = nextIdx;
-    applyAutoViewForCurrentStep();
     syncViewAndRender();
 
     if (!isResumeAfterScanf) {
@@ -457,103 +405,28 @@ async function startOrResumeExecution(targetStepIdx, isResumeAfterScanf) {
   }
 }
 
-/**
- * マクロ出現ステップなら設定された遷移先レイアウトへ自動遷移し、
- * 通常ステップならプログラム＋シーケンス図へ戻す
- */
-function applyAutoViewForCurrentStep() {
-  if (!autoMacroTransition) return;
-  const st = executionSteps[currentStepIndex];
-  if (!st) return;
-
-  if (st.phase === "macro") {
-    viewMode = macroTransitionMode;
-  } else {
-    viewMode = "code-seq";
-  }
-}
-
 function syncViewAndRender() {
   if (!analysisData || executionSteps.length === 0) return;
 
-  // タブUIのアクティブ同期
-  viewTabs.forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.viewMode === viewMode);
-  });
-
   const st = executionSteps[currentStepIndex];
-  const isCodeLeft = viewMode === "code-seq" || viewMode === "code-macro";
-  const isSeqRight = viewMode === "code-seq" || viewMode === "macro-seq";
-
-  // 左ペイン切替（プログラム または マクロ図）
-  leftPaneTitle.textContent = isCodeLeft ? "Cソースコード" : "マクロ展開図";
-  codeLineCount.classList.toggle("hidden", !isCodeLeft);
-  codeViewerWrapper.classList.toggle("hidden", !isCodeLeft);
-  leftMacroWrapper.classList.toggle("hidden", isCodeLeft);
-
-  // 右ペイン切替（シーケンス図 または マクロ図）
-  rightPaneTitle.textContent = isSeqRight ? "シーケンス図（連結枠SVG）" : "マクロ展開図";
-  diagramControls.classList.toggle("hidden", !isSeqRight);
-  varSelectorBar.classList.toggle("hidden", !isSeqRight || allVariables.length === 0);
-  diagramViewport.classList.toggle("hidden", !isSeqRight);
-  rightMacroWrapper.classList.toggle("hidden", isSeqRight);
+  varSelectorBar.classList.toggle("hidden", allVariables.length === 0);
 
   renderVariableSelectorBar();
   updateStepUI();
   updateScanfPromptUI();
-
-  if (isCodeLeft) {
-    highlightCodeLines(st);
-  } else {
-    renderMacroPanelInto(leftMacroWrapper, st, false);
-  }
-
-  if (isSeqRight) {
-    renderUnifiedSequenceDiagram();
-  } else {
-    renderMacroPanelInto(rightMacroWrapper, st, st && st.phase === "macro");
-  }
-}
-
-function renderMacroPanelInto(targetEl, stepObj, showProceedBtn) {
-  targetEl.innerHTML = "";
-  const macroInfo = stepObj ? stepObj.macro_info : null;
-  const allMacros = analysisData ? analysisData.macros || [] : [];
-  const panel = SeqRenderer.renderMacroDiagram(macroInfo, allMacros, {
-    showProceedToSeqBtn: showProceedBtn && currentStepIndex < executionSteps.length - 1,
-    onProceedToSeq: () => {
-      if (currentStepIndex < executionSteps.length - 1) {
-        currentStepIndex++;
-        applyAutoViewForCurrentStep();
-        syncViewAndRender();
-      }
-    },
-  });
-  targetEl.appendChild(panel);
+  highlightCodeLines(st);
+  renderUnifiedSequenceDiagram();
 }
 
 function highlightCodeLines(stepObj) {
   const rows = codeViewerWrapper.querySelectorAll("tr");
-  rows.forEach((tr) => {
-    tr.classList.remove("active-exec-line");
-    tr.classList.remove("macro-def-highlight");
-  });
-  if (!stepObj) return;
+  rows.forEach((tr) => tr.classList.remove("active-exec-line"));
+  if (!stepObj || !stepObj.line) return;
 
-  // マクロ定義行を紫ハイライト
-  if (stepObj.macro_info && stepObj.macro_info.items) {
-    stepObj.macro_info.items.forEach((item) => {
-      const defRow = codeViewerWrapper.querySelector(`tr[data-line="${item.def_line}"]`);
-      if (defRow) defRow.classList.add("macro-def-highlight");
-    });
-  }
-
-  if (stepObj.line) {
-    const targetRow = codeViewerWrapper.querySelector(`tr[data-line="${stepObj.line}"]`);
-    if (targetRow) {
-      targetRow.classList.add("active-exec-line");
-      targetRow.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    }
+  const targetRow = codeViewerWrapper.querySelector(`tr[data-line="${stepObj.line}"]`);
+  if (targetRow) {
+    targetRow.classList.add("active-exec-line");
+    targetRow.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
 }
 
@@ -568,12 +441,8 @@ function updateStepUI() {
   const suffix = analysisData && !analysisData.is_complete ? "+" : "";
   stepIndicator.textContent = `ステップ ${st.step} / ${executionSteps.length}${suffix}（${st.line}行目）`;
 
-  // フェーズバッジ
   stepPhaseBadge.className = "step-phase-badge";
-  if (st.phase === "macro") {
-    stepPhaseBadge.textContent = "マクロ展開";
-    stepPhaseBadge.classList.add("phase-macro");
-  } else if (st.phase === "scanf_waiting") {
+  if (st.phase === "scanf_waiting") {
     stepPhaseBadge.textContent = "scanf 入力待ち";
     stepPhaseBadge.classList.add("phase-scanf");
   } else {
@@ -587,9 +456,6 @@ function updateStepUI() {
     currentStepIndex >= executionSteps.length - 1 || Boolean(st.is_waiting_input);
 }
 
-/**
- * scanf の瞬間のインライン入力UI、または入力済みscanf値の変更バーを制御
- */
 function updateScanfPromptUI() {
   const st = executionSteps[currentStepIndex];
   scanfPromptError.classList.add("hidden");
@@ -607,7 +473,6 @@ function updateScanfPromptUI() {
 
   scanfPromptBar.classList.add("hidden");
 
-  // 現在ステップが過去に入力済みの scanf_input イベントを含む場合、再入力ボタンを表示
   if (st && analysisData && analysisData.events) {
     let firstScanfEv = null;
     for (let i = st.start_event_idx; i < st.end_event_idx; i++) {
@@ -643,7 +508,6 @@ scanfPromptForm.addEventListener("submit", async (e) => {
 scanfReinputBtn.addEventListener("click", async () => {
   const idx = Number(scanfReinputBtn.dataset.promptIndex);
   if (Number.isNaN(idx)) return;
-  // その scanf 以降の入力履歴を切り戻して再入力待ちにする
   stdinHistory = stdinHistory.slice(0, idx);
   await startOrResumeExecution(currentStepIndex, true);
 });
@@ -652,7 +516,6 @@ scanfReinputBtn.addEventListener("click", async () => {
 prevStepBtn.addEventListener("click", () => {
   if (currentStepIndex > 0) {
     currentStepIndex--;
-    applyAutoViewForCurrentStep();
     syncViewAndRender();
   }
 });
@@ -662,7 +525,6 @@ nextStepBtn.addEventListener("click", () => {
   if (st && st.is_waiting_input) return;
   if (currentStepIndex < executionSteps.length - 1) {
     currentStepIndex++;
-    applyAutoViewForCurrentStep();
     syncViewAndRender();
   }
 });
@@ -670,7 +532,6 @@ nextStepBtn.addEventListener("click", () => {
 skipToEndBtn.addEventListener("click", () => {
   if (executionSteps.length === 0) return;
   currentStepIndex = executionSteps.length - 1;
-  applyAutoViewForCurrentStep();
   syncViewAndRender();
 });
 
@@ -684,7 +545,6 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "ArrowLeft" && currentStepIndex > 0) {
     e.preventDefault();
     currentStepIndex--;
-    applyAutoViewForCurrentStep();
     syncViewAndRender();
   } else if (
     e.key === "ArrowRight" &&
@@ -693,29 +553,6 @@ window.addEventListener("keydown", (e) => {
   ) {
     e.preventDefault();
     currentStepIndex++;
-    applyAutoViewForCurrentStep();
-    syncViewAndRender();
-  }
-});
-
-// レイアウトタブ＆マクロ遷移設定
-viewTabs.forEach((btn) => {
-  btn.addEventListener("click", () => {
-    viewMode = btn.dataset.viewMode;
-    syncViewAndRender();
-  });
-});
-
-autoMacroCheckbox.addEventListener("change", () => {
-  autoMacroTransition = autoMacroCheckbox.checked;
-  macroTargetSelect.disabled = !autoMacroTransition;
-});
-
-macroTargetSelect.addEventListener("change", () => {
-  macroTransitionMode = macroTargetSelect.value;
-  const st = executionSteps[currentStepIndex];
-  if (st && st.phase === "macro" && autoMacroTransition) {
-    viewMode = macroTransitionMode;
     syncViewAndRender();
   }
 });
@@ -770,11 +607,10 @@ function renderUnifiedSequenceDiagram() {
   const svgEl = SeqRenderer.renderSequenceSvg(analysisData, activeVars, currentStep, {
     onEventClick: (evIdx) => {
       const stepIdx = executionSteps.findIndex(
-        (st) => st.phase !== "macro" && evIdx >= st.start_event_idx && evIdx < st.end_event_idx
+        (st) => evIdx >= st.start_event_idx && evIdx < st.end_event_idx
       );
       if (stepIdx >= 0) {
         currentStepIndex = stepIdx;
-        applyAutoViewForCurrentStep();
         syncViewAndRender();
       }
     },
@@ -784,20 +620,19 @@ function renderUnifiedSequenceDiagram() {
   applyZoom();
 }
 
-// SVGダウンロード（外部サーバ不要・ローカルSVGそのまま出力）
+// SVGダウンロード
 exportSvgBtn.addEventListener("click", () => {
   const svgEl = diagramCanvas.querySelector("svg");
   if (!svgEl) return;
   const clone = svgEl.cloneNode(true);
-  // スタイル埋め込みで単体SVGとしても美しく開けるようにする
   const styleNode = document.createElementNS("http://www.w3.org/2000/svg", "style");
   styleNode.textContent = `
-    text { font-family: "Segoe UI", "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif; }
-    .uml-col-title { font-size: 13px; font-weight: 700; }
-    .uml-actor-label, .uml-participant-label { font-size: 12px; font-weight: 700; }
-    .uml-msg-label { font-size: 11.5px; font-family: Menlo, Consolas, monospace; font-weight: 600; }
-    .uml-group-tab-text { font-size: 11.5px; font-weight: 700; font-family: Menlo, Consolas, monospace; }
-    .uml-group-divider-text { font-size: 11px; font-weight: 700; font-family: Menlo, Consolas, monospace; }
+    text { font-family: sans-serif, "Hiragino Kaku Gothic ProN", "Noto Sans JP"; }
+    .uml-col-title { font-size: 12.5px; font-weight: 700; }
+    .uml-actor-label, .uml-participant-label { font-size: 13px; font-weight: 500; }
+    .uml-msg-label { font-size: 12px; font-weight: 400; }
+    .uml-group-tab-text { font-size: 12px; font-weight: 700; }
+    .uml-group-cond-text, .uml-group-divider-text { font-size: 11.5px; font-weight: 700; }
   `;
   clone.insertBefore(styleNode, clone.firstChild);
 
@@ -877,22 +712,12 @@ function resetExecutionState() {
   selectedVariables.clear();
   executionSteps = [];
   currentStepIndex = 0;
-  viewMode = "code-seq";
 
-  viewToolbar.classList.add("hidden");
   varSelectorBar.innerHTML = "";
   varSelectorBar.classList.add("hidden");
   stepControlBar.classList.add("hidden");
   scanfPromptBar.classList.add("hidden");
   scanfEditBar.classList.add("hidden");
-  leftMacroWrapper.classList.add("hidden");
-  rightMacroWrapper.classList.add("hidden");
-  codeViewerWrapper.classList.remove("hidden");
-  diagramViewport.classList.remove("hidden");
-  leftPaneTitle.textContent = "Cソースコード";
-  rightPaneTitle.textContent = "シーケンス図";
-  codeLineCount.classList.remove("hidden");
-  diagramControls.classList.remove("hidden");
 
   enableDiagramControls(false);
   diagramCanvas.innerHTML =

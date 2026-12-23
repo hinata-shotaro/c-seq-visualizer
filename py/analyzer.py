@@ -1124,13 +1124,13 @@ def assign_slots_and_blocks(events):
             ev['slot_start'] = slot
             ev['slot_end'] = slot
             ev['block_id'] = blk['id']
-            slot += 1.25
+            slot += 1.65
 
         elif etype in ('else_if', 'if_else'):
             if block_stack:
                 top = block_stack[-1]
                 # 直前の区画に中身がなくても最小の余白を確保
-                min_y = (top['dividers'][-1]['slot'] + 1.0) if top['dividers'] else (top['start_slot'] + 1.4)
+                min_y = (top['dividers'][-1]['slot'] + 1.55) if top['dividers'] else (top['start_slot'] + 1.8)
                 if slot < min_y:
                     slot = min_y
                 div_lbl = f"else-if: {ev.get('lbl', '')}" if etype == 'else_if' else "else"
@@ -1142,26 +1142,26 @@ def assign_slots_and_blocks(events):
                 ev['block_id'] = top['id']
             ev['slot_start'] = slot
             ev['slot_end'] = slot
-            slot += 0.9
+            slot += 1.55
 
         elif etype in ('if_end', 'case_end', 'switch_end', 'loop_end'):
             if block_stack:
                 top = block_stack.pop()
-                min_y = (top['dividers'][-1]['slot'] + 0.9) if top['dividers'] else (top['start_slot'] + 1.5)
+                min_y = (top['dividers'][-1]['slot'] + 1.45) if top['dividers'] else (top['start_slot'] + 1.9)
                 if slot < min_y:
                     slot = min_y
-                top['end_slot'] = slot + 0.35
+                top['end_slot'] = slot + 0.55
                 top['end_event_idx'] = idx
                 top['closed'] = True
                 ev['block_id'] = top['id']
-                slot = top['end_slot'] + 0.45
+                slot = top['end_slot'] + 0.65
             ev['slot_start'] = slot
             ev['slot_end'] = slot
 
         elif etype in ('bind', 'assign', 'compute', 'get', 'scanf_input'):
             ev['slot_start'] = slot
             ev['slot_end'] = slot + 1.0
-            slot += 2.0
+            slot += 2.35
 
         elif etype == 'scanf_waiting':
             ev['slot_start'] = slot
@@ -1304,8 +1304,6 @@ def build_variable_metadata(target_vars, events):
 def build_execution_steps(events, macro_usages_by_line, pending_input=None):
     """
     実行順のステップ一覧を構築する。
-    - マクロが使用されている行の初回到達時には、実行直前に phase='macro' ステップを挿入し、
-      マクロ展開図へ自動遷移できるようにする。
     - scanf入力待ちで停止している場合、最終ステップを phase='scanf_waiting' としてマークする。
     """
     if not events:
@@ -1319,7 +1317,6 @@ def build_execution_steps(events, macro_usages_by_line, pending_input=None):
         line = ev.get('line')
 
         if etype == 'scanf_waiting':
-            # scanf待ちは独立ステップとして確実に止める
             raw_steps.append({
                 'line': line,
                 'start_event_idx': idx,
@@ -1348,27 +1345,7 @@ def build_execution_steps(events, macro_usages_by_line, pending_input=None):
             raw_steps[-1]['end_event_idx'] = idx + 1
 
     steps_output = []
-    seen_macro_lines = set()
-    prev_end_idx = 0
-
     for st in raw_steps:
-        line_key = str(st['line']) if st['line'] is not None else ""
-        macro_info = macro_usages_by_line.get(line_key)
-
-        # その行で初めてマクロが登場する瞬間にマクロ展開ステップを挿入
-        if macro_info and line_key not in seen_macro_lines:
-            seen_macro_lines.add(line_key)
-            steps_output.append({
-                'step': len(steps_output) + 1,
-                'line': st['line'],
-                'phase': 'macro',
-                'start_event_idx': prev_end_idx,
-                'end_event_idx': prev_end_idx,
-                'macro_info': macro_info,
-                'is_waiting_input': False,
-                'pending_input': None,
-            })
-
         is_wait = bool(st.get('is_waiting_input'))
         steps_output.append({
             'step': len(steps_output) + 1,
@@ -1376,11 +1353,9 @@ def build_execution_steps(events, macro_usages_by_line, pending_input=None):
             'phase': 'scanf_waiting' if is_wait else 'exec',
             'start_event_idx': st['start_event_idx'],
             'end_event_idx': st['end_event_idx'],
-            'macro_info': macro_info,
             'is_waiting_input': is_wait,
             'pending_input': pending_input if is_wait else None,
         })
-        prev_end_idx = st['end_event_idx']
 
     return steps_output
 
