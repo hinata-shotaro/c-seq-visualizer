@@ -10,7 +10,7 @@ async function initPythonEngine(onReadyCallback, onErrorCallback) {
     const micropip = pyodideInstance.pyimport("micropip");
     await micropip.install("pycparser");
 
-    const response = await fetch("py/analyzer.py");
+    const response = await fetch("py/analyzer.py?v=20");
     if (!response.ok) {
       throw new Error("py/analyzer.py の読み込みに失敗しました。");
     }
@@ -18,7 +18,7 @@ async function initPythonEngine(onReadyCallback, onErrorCallback) {
     await pyodideInstance.runPythonAsync(pyCode);
 
     isEngineReady = true;
-    engineStatus.textContent = "準備完了 (Python + pycparser)";
+    engineStatus.textContent = "準備完了 (Python + pycparser / ローカルSVG描画)";
     engineStatus.className = "status-badge ready";
     if (onReadyCallback) onReadyCallback();
   } catch (err) {
@@ -30,11 +30,21 @@ async function initPythonEngine(onReadyCallback, onErrorCallback) {
   }
 }
 
-async function runCAnalysis(cSource, stdinText) {
+async function inspectCCode(cSource) {
   pyodideInstance.globals.set("js_c_source", cSource);
-  pyodideInstance.globals.set("js_stdin_text", stdinText);
   const jsonResultStr = await pyodideInstance.runPythonAsync(
-    "analyze_c_code(js_c_source, js_stdin_text)"
+    "inspect_c_code(js_c_source)"
+  );
+  return JSON.parse(jsonResultStr);
+}
+
+async function runCAnalysis(cSource, stdinList = [], cliArgsList = [], stopOnMissingInput = true) {
+  pyodideInstance.globals.set("js_c_source", cSource);
+  pyodideInstance.globals.set("js_stdin_json", JSON.stringify(stdinList || []));
+  pyodideInstance.globals.set("js_cli_args_json", JSON.stringify(cliArgsList || []));
+  pyodideInstance.globals.set("js_stop_missing", Boolean(stopOnMissingInput));
+  const jsonResultStr = await pyodideInstance.runPythonAsync(
+    "analyze_c_code(js_c_source, js_stdin_json, js_cli_args_json, js_stop_missing)"
   );
   return JSON.parse(jsonResultStr);
 }

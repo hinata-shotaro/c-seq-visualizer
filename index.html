@@ -3,15 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Cソースコード シーケンス図生成ツール</title>
-  <link rel="stylesheet" href="css/style.css" />
+  <title>Cソースコード シーケンス図可視化ツール</title>
+  <link rel="stylesheet" href="css/style.css?v=20" />
   <!-- Highlight.js (C言語シンタックスハイライト) -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/c.min.js"></script>
   <!-- Pyodide (ブラウザ内Python実行環境) -->
   <script src="https://cdn.jsdelivr.net/pyodide/v0.26.2/full/pyodide.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js"></script>
 </head>
 <body>
   <header class="app-header">
@@ -20,7 +19,7 @@
       <span id="engine-status" class="status-badge loading">Pythonエンジン初期化中...</span>
     </div>
     <p class="header-desc">
-      C言語ソースコード（<code>.c</code>）を解析・シミュレーション実行し、<strong>変数ごとのライフサイクルおよび制御フローのシーケンス図（PlantUML）</strong>を自動生成します。（対象型: <code>int</code>, <code>float</code>, <code>double</code> / 無限ループ上限: 10,000回 / ブラウザ内処理・コード外部送信なし）
+      C言語ソースコード（<code>.c</code>）をブラウザ内で解析・ステップ実行し、<strong>変数ごとのライフサイクルおよび横断連結された制御枠をJavaScript製SVGで直接描画</strong>します。（対象型: <code>int</code>, <code>float</code>, <code>double</code> / <code>scanf</code>・実行引数はその瞬間に入力 / マクロ展開図遷移対応 / 外部送信なし）
     </p>
   </header>
 
@@ -35,21 +34,16 @@
         </div>
       </div>
 
-      <div class="stdin-box">
-        <div class="stdin-header">
-          <label for="stdin-input"><code>scanf</code> 入力値:</label>
-          <span id="scanf-badge" class="scanf-badge hidden">scanf 検出</span>
-        </div>
-        <textarea
-          id="stdin-input"
-          rows="2"
-          placeholder="改行/スペース区切り (例: 10 25)"
-        ></textarea>
+      <div class="feature-summary-box" id="feature-summary-box">
+        <span id="entry-args-badge" class="feature-badge badge-args hidden">実行時引数あり（実行時に入力）</span>
+        <span id="scanf-badge" class="feature-badge badge-scanf hidden">scanf 検出（実行中のその瞬間に入力）</span>
+        <span id="macro-badge" class="feature-badge badge-macro hidden">#define マクロ検出</span>
+        <span id="feature-hint" class="feature-hint">ファイルを選択すると解析対象を自動検出します</span>
       </div>
 
       <div class="action-box">
         <button type="button" id="run-btn" class="btn btn-primary" disabled>
-          シーケンス図を生成（実行）
+          実行（ステップ開始）
         </button>
       </div>
     </section>
@@ -59,27 +53,50 @@
       <pre id="error-message"></pre>
     </section>
 
+    <!-- ビュー切替＆マクロ遷移設定バー -->
+    <section id="view-toolbar" class="view-toolbar hidden">
+      <div class="view-mode-group" role="group" aria-label="表示レイアウト切替">
+        <span class="toolbar-label">表示画面:</span>
+        <button type="button" class="view-tab active" data-view-mode="code-seq">プログラム ＋ シーケンス図</button>
+        <button type="button" class="view-tab" data-view-mode="code-macro">プログラム ＋ マクロ図</button>
+        <button type="button" class="view-tab" data-view-mode="macro-seq">マクロ図 ＋ シーケンス図</button>
+      </div>
+
+      <div class="macro-pref-group">
+        <label class="auto-macro-toggle">
+          <input type="checkbox" id="auto-macro-checkbox" checked />
+          <span>マクロ出現時に自動遷移</span>
+        </label>
+        <select id="macro-target-select" class="macro-target-select" title="マクロ出現時の遷移先レイアウト">
+          <option value="code-macro">→ プログラム ＋ マクロ図</option>
+          <option value="macro-seq">→ マクロ図 ＋ シーケンス図</option>
+        </select>
+      </div>
+    </section>
+
     <section class="workspace" id="workspace">
       <div class="pane left-pane" id="left-pane">
         <div class="pane-header">
-          <h2>Cソースコード</h2>
+          <h2 id="left-pane-title">Cソースコード</h2>
           <span id="code-line-count" class="meta-info">0 行</span>
         </div>
         <div class="code-container" id="code-viewer-wrapper">
           <div class="placeholder-text">Cファイルをアップロードするとここにコードが表示されます。</div>
         </div>
+        <div class="macro-pane-container hidden" id="left-macro-wrapper"></div>
       </div>
-      
+
       <div id="pane-resizer" class="pane-resizer" title="ドラッグして幅を調整（ダブルクリックで初期化）"></div>
 
       <div class="pane right-pane" id="right-pane">
         <div class="pane-header">
-          <h2>シーケンス図</h2>
-          <div class="diagram-controls">
+          <h2 id="right-pane-title">シーケンス図</h2>
+          <div class="diagram-controls" id="diagram-controls">
             <button type="button" id="zoom-out-btn" class="btn btn-icon" title="縮小" disabled>-</button>
             <span id="zoom-level" class="zoom-text">100%</span>
             <button type="button" id="zoom-in-btn" class="btn btn-icon" title="拡大" disabled>+</button>
             <button type="button" id="zoom-reset-btn" class="btn btn-icon" title="リセット" disabled>1:1</button>
+            <button type="button" id="export-svg-btn" class="btn btn-secondary btn-sm" title="SVG画像を保存" disabled>SVG保存</button>
           </div>
         </div>
 
@@ -87,21 +104,72 @@
 
         <div id="step-control-bar" class="step-control-bar hidden">
           <button type="button" id="prev-step-btn" class="btn btn-secondary btn-sm" disabled>◀ 戻る</button>
-          <span id="step-indicator" class="step-indicator">ステップ 0 / 0</span>
+          <div class="step-status-wrap">
+            <span id="step-indicator" class="step-indicator">ステップ 0 / 0</span>
+            <span id="step-phase-badge" class="step-phase-badge hidden"></span>
+          </div>
           <button type="button" id="next-step-btn" class="btn btn-secondary btn-sm" disabled>進む ▶</button>
+          <button type="button" id="skip-to-end-btn" class="btn btn-secondary btn-sm" title="次のscanf入力待ちまたは最後まで進む" disabled>最後まで ▶▶</button>
         </div>
+
+        <!-- scanf の瞬間に出現するインライン入力バー -->
+        <div id="scanf-prompt-bar" class="scanf-prompt-bar hidden">
+          <div class="scanf-prompt-info">
+            <span class="scanf-prompt-badge">scanf 入力待ち</span>
+            <span id="scanf-prompt-desc"></span>
+          </div>
+          <form id="scanf-prompt-form" class="scanf-prompt-form">
+            <input
+              type="text"
+              id="scanf-value-input"
+              class="scanf-value-input"
+              placeholder="数値を入力 (例: 10)"
+              autocomplete="off"
+            />
+            <button type="submit" class="btn btn-primary btn-sm">入力して続行</button>
+          </form>
+          <div id="scanf-prompt-error" class="scanf-prompt-error hidden"></div>
+        </div>
+
+        <!-- 入力済み scanf 値をその場で変更できるミニバー -->
+        <div id="scanf-edit-bar" class="scanf-edit-bar hidden">
+          <span id="scanf-edit-text"></span>
+          <button type="button" id="scanf-reinput-btn" class="btn btn-secondary btn-sm">この入力値を変更</button>
+        </div>
+
         <div class="diagram-viewport" id="diagram-viewport">
           <div id="diagram-canvas" class="diagram-canvas">
-            <div class="placeholder-text">「シーケンス図を生成（実行）」を押すとここに図が表示されます。</div>
+            <div class="placeholder-text">「実行（ステップ開始）」を押すとここにシーケンス図が表示されます。</div>
           </div>
         </div>
-      </div>
 
+        <div class="macro-pane-container hidden" id="right-macro-wrapper"></div>
       </div>
     </section>
   </main>
 
-  <script src="js/pyodide-bridge.js?v=10"></script>
-  <script src="js/main.js?v=10"></script>
+  <!-- 実行時引数（argc/argv またはエントリ関数引数）入力モーダル：実行の瞬間に表示 -->
+  <div id="entry-args-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="entry-args-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="entry-args-title">実行時引数の入力</h3>
+        <button type="button" id="entry-args-close-btn" class="btn btn-icon" aria-label="閉じる">✕</button>
+      </div>
+      <form id="entry-args-form" class="modal-body">
+        <p id="entry-args-desc" class="modal-desc"></p>
+        <div id="entry-args-fields" class="modal-fields"></div>
+        <div id="entry-args-preview" class="args-preview hidden"></div>
+        <div id="entry-args-error" class="scanf-prompt-error hidden"></div>
+        <div class="modal-actions">
+          <button type="button" id="entry-args-cancel-btn" class="btn btn-secondary btn-sm">キャンセル</button>
+          <button type="submit" class="btn btn-primary btn-sm">この引数で実行開始 ▶</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="js/pyodide-bridge.js?v=20"></script>
+  <script src="js/seq-renderer.js?v=20"></script>
+  <script src="js/main.js?v=20"></script>
 </body>
 </html>
