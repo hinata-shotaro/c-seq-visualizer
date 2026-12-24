@@ -2,8 +2,11 @@ let currentSourceCode = "";
 let currentFileName = "sequence";
 let inspectInfo = null;
 
-let stdinHistory = [];      // scanfの瞬間に入力された値の履歴
-let cliArgsHistory = [];    // 実行の瞬間に入力された実行時引数
+// 描画モード: "static"（①静的・全分岐完全版） | "dynamic"（②動的・ステップ実行・実行経路のみ）
+let currentMode = "static";
+
+let stdinHistory = [];      // 動的モード：scanfの瞬間に入力された値の履歴
+let cliArgsHistory = [];    // 動的モード：実行の瞬間に入力された実行時引数
 let analysisData = null;    // analyzer.py から返された最新JSON
 
 let allVariables = [];
@@ -19,9 +22,13 @@ const selectFileBtn = document.getElementById("select-file-btn");
 const fileNameDisplay = document.getElementById("file-name-display");
 const runBtn = document.getElementById("run-btn");
 
+const modeStaticBtn = document.getElementById("mode-static-btn");
+const modeDynamicBtn = document.getElementById("mode-dynamic-btn");
+const modeDesc = document.getElementById("mode-desc");
 const entryArgsBadge = document.getElementById("entry-args-badge");
 const scanfBadge = document.getElementById("scanf-badge");
-const featureHint = document.getElementById("feature-hint");
+const activeModeBadge = document.getElementById("active-mode-badge");
+const staticInfoBar = document.getElementById("static-info-bar");
 
 const errorPanel = document.getElementById("error-panel");
 const errorMessage = document.getElementById("error-message");
@@ -70,9 +77,37 @@ const entryArgsForm = document.getElementById("entry-args-form");
 const entryArgsCloseBtn = document.getElementById("entry-args-close-btn");
 const entryArgsCancelBtn = document.getElementById("entry-args-cancel-btn");
 
+function getRunButtonLabel() {
+  return currentMode === "static" ? "静的シーケンス図を生成" : "動的実行（ステップ開始）";
+}
+
+function updateModeControlsUI() {
+  modeStaticBtn.classList.toggle("active", currentMode === "static");
+  modeDynamicBtn.classList.toggle("active", currentMode === "dynamic");
+  modeDesc.textContent =
+    currentMode === "static"
+      ? "全分岐（if / else / 全case）を一括描画（入力不要）"
+      : "ステップ実行で実際に通った実行経路のみを描画（scanf・引数はその瞬間に入力）";
+  runBtn.textContent = getRunButtonLabel();
+}
+
 function updateRunButtonState() {
   runBtn.disabled = !(isEngineReady && currentSourceCode.trim().length > 0);
 }
+
+// モード切替ボタン（すでに解析表示中ならワンクリックで即切替実行）
+async function selectMode(nextMode) {
+  if (currentMode === nextMode) return;
+  currentMode = nextMode;
+  updateModeControlsUI();
+
+  if (analysisData && currentSourceCode.trim() && isEngineReady) {
+    await triggerRunForCurrentMode();
+  }
+}
+
+modeStaticBtn.addEventListener("click", () => selectMode("static"));
+modeDynamicBtn.addEventListener("click", () => selectMode("dynamic"));
 
 // ファイル選択・ドラッグ＆ドロップ
 selectFileBtn.addEventListener("click", (e) => {
@@ -129,12 +164,6 @@ function updateFeatureBadgesQuick(code) {
 
   scanfBadge.classList.toggle("hidden", !hasScanf);
   entryArgsBadge.classList.toggle("hidden", !hasCliArgs);
-
-  const anyBadge = hasScanf || hasCliArgs;
-  featureHint.classList.toggle("hidden", anyBadge);
-  if (!anyBadge) {
-    featureHint.textContent = "準備完了：「実行（ステップ開始）」を押してください";
-  }
 }
 
 async function refreshInspectInfo() {
@@ -148,13 +177,9 @@ async function refreshInspectInfo() {
       if (hasEntryArgs) {
         entryArgsBadge.textContent =
           info.entry_args.mode === "cli"
-            ? "実行時引数 (argc, argv) 検出"
-            : `関数引数 (${info.entry_args.params.map((p) => p.name).join(", ")}) 検出`;
+            ? "実行時引数 (argc, argv)"
+            : `関数引数 (${info.entry_args.params.map((p) => p.name).join(", ")})`;
       }
-      const anyVisible =
-        !entryArgsBadge.classList.contains("hidden") ||
-        !scanfBadge.classList.contains("hidden");
-      featureHint.classList.toggle("hidden", anyVisible);
     }
     return info;
   } catch (_) {
@@ -202,8 +227,7 @@ function renderSourceCode(code) {
   codeViewerWrapper.appendChild(table);
 }
 
-// 実行ボタン：実行時引数が必要なら実行の瞬間にモーダルを表示
-runBtn.addEventListener("click", async () => {
+async function triggerRunForCurrentMode() {
   if (!isEngineReady || !currentSourceCode) return;
   hideError();
 
@@ -214,6 +238,15 @@ runBtn.addEventListener("click", async () => {
     return;
   }
 
+  // 静的モードは入力不要で全分岐を一括描画
+  if (currentMode === "static") {
+    stdinHistory = [];
+    cliArgsHistory = [];
+    await startOrResumeExecution(0, false);
+    return;
+  }
+
+  // 動的モードで実行時引数が必要な場合は、実行の瞬間にモーダル表示
   const entryArgs = info && info.entry_args ? info.entry_args : { mode: "none" };
   if (entryArgs.mode === "cli" || entryArgs.mode === "params") {
     openEntryArgsModal(entryArgs);
@@ -223,9 +256,11 @@ runBtn.addEventListener("click", async () => {
   stdinHistory = [];
   cliArgsHistory = [];
   await startOrResumeExecution(0, false);
-});
+}
 
-// 実行時引数モーダル制御
+runBtn.addEventListener("click", triggerRunForCurrentMode);
+
+// 実行時引数モーダル制御（動的モード専用）
 function openEntryArgsModal(entryArgs) {
   entryArgsFields.innerHTML = "";
   entryArgsError.classList.add("hidden");
@@ -327,7 +362,7 @@ entryArgsForm.addEventListener("submit", async (e) => {
 });
 
 /**
- * 解析実行（または scanf 入力後の継続実行）
+ * 解析実行（静的モード一括描画 または 動的モードの開始・scanf継続実行）
  */
 async function startOrResumeExecution(targetStepIdx, isResumeAfterScanf) {
   hideError();
@@ -335,7 +370,13 @@ async function startOrResumeExecution(targetStepIdx, isResumeAfterScanf) {
   runBtn.textContent = "解析中...";
 
   try {
-    const result = await runCAnalysis(currentSourceCode, stdinHistory, cliArgsHistory, true);
+    const result = await runCAnalysis(
+      currentSourceCode,
+      stdinHistory,
+      cliArgsHistory,
+      true,
+      currentMode
+    );
 
     if (result.status === "error") {
       if (isResumeAfterScanf) {
@@ -377,8 +418,8 @@ async function startOrResumeExecution(targetStepIdx, isResumeAfterScanf) {
 
     let nextIdx = Math.max(0, Math.min(targetStepIdx, executionSteps.length - 1));
 
-    // 同一行に連続する2つ目のscanfがあればすぐ次の入力待ちへ進める
-    if (isResumeAfterScanf) {
+    // 動的モードで同一行に連続する2つ目のscanfがあればすぐ次の入力待ちへ進める
+    if (isResumeAfterScanf && result.mode === "dynamic") {
       const completedStep = executionSteps[nextIdx];
       const followingStep = executionSteps[nextIdx + 1];
       if (
@@ -400,7 +441,7 @@ async function startOrResumeExecution(targetStepIdx, isResumeAfterScanf) {
   } catch (err) {
     showError("予期せぬエラーが発生しました:\n" + err.message);
   } finally {
-    runBtn.textContent = "実行（ステップ開始）";
+    runBtn.textContent = getRunButtonLabel();
     updateRunButtonState();
   }
 }
@@ -408,22 +449,37 @@ async function startOrResumeExecution(targetStepIdx, isResumeAfterScanf) {
 function syncViewAndRender() {
   if (!analysisData || executionSteps.length === 0) return;
 
+  const isStatic = analysisData.mode === "static";
   const st = executionSteps[currentStepIndex];
+
+  activeModeBadge.className = `active-mode-badge ${isStatic ? "mode-static" : "mode-dynamic"}`;
+  activeModeBadge.textContent = isStatic ? "静的描画：完全版（全分岐）" : "動的描画：実行経路のみ";
+
   varSelectorBar.classList.toggle("hidden", allVariables.length === 0);
+  staticInfoBar.classList.toggle("hidden", !isStatic);
 
   renderVariableSelectorBar();
-  updateStepUI();
-  updateScanfPromptUI();
-  highlightCodeLines(st);
+
+  if (isStatic) {
+    stepControlBar.classList.add("hidden");
+    scanfPromptBar.classList.add("hidden");
+    scanfEditBar.classList.add("hidden");
+    highlightCodeLineNumber(null);
+  } else {
+    updateStepUI();
+    updateScanfPromptUI();
+    highlightCodeLineNumber(st ? st.line : null);
+  }
+
   renderUnifiedSequenceDiagram();
 }
 
-function highlightCodeLines(stepObj) {
+function highlightCodeLineNumber(lineNumber) {
   const rows = codeViewerWrapper.querySelectorAll("tr");
   rows.forEach((tr) => tr.classList.remove("active-exec-line"));
-  if (!stepObj || !stepObj.line) return;
+  if (!lineNumber) return;
 
-  const targetRow = codeViewerWrapper.querySelector(`tr[data-line="${stepObj.line}"]`);
+  const targetRow = codeViewerWrapper.querySelector(`tr[data-line="${lineNumber}"]`);
   if (targetRow) {
     targetRow.classList.add("active-exec-line");
     targetRow.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -512,8 +568,9 @@ scanfReinputBtn.addEventListener("click", async () => {
   await startOrResumeExecution(currentStepIndex, true);
 });
 
-// ステップ移動ボタン・キーボード操作
+// ステップ移動ボタン・キーボード操作（動的モード時）
 prevStepBtn.addEventListener("click", () => {
+  if (analysisData && analysisData.mode === "static") return;
   if (currentStepIndex > 0) {
     currentStepIndex--;
     syncViewAndRender();
@@ -521,6 +578,7 @@ prevStepBtn.addEventListener("click", () => {
 });
 
 nextStepBtn.addEventListener("click", () => {
+  if (analysisData && analysisData.mode === "static") return;
   const st = executionSteps[currentStepIndex];
   if (st && st.is_waiting_input) return;
   if (currentStepIndex < executionSteps.length - 1) {
@@ -530,12 +588,14 @@ nextStepBtn.addEventListener("click", () => {
 });
 
 skipToEndBtn.addEventListener("click", () => {
+  if (analysisData && analysisData.mode === "static") return;
   if (executionSteps.length === 0) return;
   currentStepIndex = executionSteps.length - 1;
   syncViewAndRender();
 });
 
 window.addEventListener("keydown", (e) => {
+  if (!analysisData || analysisData.mode === "static") return;
   const activeTag = document.activeElement ? document.activeElement.tagName : "";
   if (activeTag === "INPUT" || activeTag === "TEXTAREA" || activeTag === "SELECT") return;
   if (!entryArgsModal.classList.contains("hidden")) return;
@@ -602,10 +662,18 @@ function renderUnifiedSequenceDiagram() {
   }
 
   enableDiagramControls(true);
-  const currentStep = executionSteps[currentStepIndex];
+  const isStatic = analysisData.mode === "static";
+  const stepParam = isStatic ? null : executionSteps[currentStepIndex];
 
-  const svgEl = SeqRenderer.renderSequenceSvg(analysisData, activeVars, currentStep, {
+  const svgEl = SeqRenderer.renderSequenceSvg(analysisData, activeVars, stepParam, {
     onEventClick: (evIdx) => {
+      if (isStatic) {
+        const ev = analysisData.events && analysisData.events[evIdx];
+        if (ev && ev.line) {
+          highlightCodeLineNumber(ev.line);
+        }
+        return;
+      }
       const stepIdx = executionSteps.findIndex(
         (st) => evIdx >= st.start_event_idx && evIdx < st.end_event_idx
       );
@@ -642,7 +710,10 @@ exportSvgBtn.addEventListener("click", () => {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `${currentFileName}_step${currentStepIndex + 1}.svg`;
+  a.download =
+    analysisData && analysisData.mode === "static"
+      ? `${currentFileName}_static.svg`
+      : `${currentFileName}_dynamic_step${currentStepIndex + 1}.svg`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
@@ -713,15 +784,18 @@ function resetExecutionState() {
   executionSteps = [];
   currentStepIndex = 0;
 
+  activeModeBadge.classList.add("hidden");
   varSelectorBar.innerHTML = "";
   varSelectorBar.classList.add("hidden");
   stepControlBar.classList.add("hidden");
+  staticInfoBar.classList.add("hidden");
   scanfPromptBar.classList.add("hidden");
   scanfEditBar.classList.add("hidden");
+  highlightCodeLineNumber(null);
 
   enableDiagramControls(false);
   diagramCanvas.innerHTML =
-    '<div class="placeholder-text">「実行（ステップ開始）」を押すとここにシーケンス図が表示されます。</div>';
+    '<div class="placeholder-text">モードを選んで「生成／実行」を押すとここにシーケンス図が表示されます。</div>';
 }
 
 function showError(msg) {
@@ -772,6 +846,7 @@ paneResizer.addEventListener("dblclick", () => {
 });
 
 // 初期化
+updateModeControlsUI();
 initPythonEngine(async () => {
   updateRunButtonState();
   if (currentSourceCode.trim()) {

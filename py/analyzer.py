@@ -1090,6 +1090,423 @@ class EventRecorder(c_ast.NodeVisitor):
                     break
 
 
+class StaticEventRecorder(EventRecorder):
+    """
+    静的描画モード（完全版）用のAST走査器。
+    プログラムを実際に実行せず、if/else-if/else や switch のすべての分岐ルートと
+    ループ1回分の構造を1枚のシーケンス図として網羅的に記録する。
+    """
+
+    def __init__(self):
+        super().__init__(stdin_tokens=[], stop_on_missing_input=False)
+        self._static_active_funcs = set()
+
+    def record(self, etype, src=None, tgt=None, val=None, owner=None, lbl="main",
+               var_inst_id=None, extra=None):
+        if not self.is_running:
+            return
+        curr_src = src if src else self.get_current_inst()
+        ev = {
+            'seq': len(self.events),
+            'line': self.current_line,
+            'type': etype,
+            'src': str(curr_src),
+            'tgt': str(tgt) if tgt else None,
+            'val': str(val) if val is not None else None,
+            'owner': str(owner if owner else curr_src),
+            'lbl': str(lbl),
+            'var_inst_id': var_inst_id,
+        }
+        if extra:
+            ev.update(extra)
+        self.events.append(ev)
+
+    def _format_expr_static(self, node):
+        """式ASTを簡潔な文字列へ変換する（#define数値マクロは展開後の値へ置換）"""
+        if node is None:
+            return ""
+        if isinstance(node, c_ast.Constant):
+            return node.value.rstrip('fFlL') if node.type in ('float', 'double') else node.value
+        if isinstance(node, c_ast.ID):
+            in_scope = any(node.name in sc for sc in self.scope_stack)
+            if not in_scope and node.name in self.enums:
+                return str(self.enums[node.name])
+            return node.name
+        raw = self.generator.visit(node)
+        for mname, mval in self.enums.items():
+            if not any(mname in sc for sc in self.scope_stack):
+                raw = re.sub(r'\b' + re.escape(mname) + r'\b', str(mval), raw)
+        return raw
+
+    def _collect_gets_and_calls(self, node):
+        """式内の変数参照（get）および関数呼出しを左から順に記録する"""
+        if node is None:
+            return
+        if isinstance(node, c_ast.Constant):
+            return
+        if isinstance(node, c_ast.ID):
+            for scope in reversed(self.scope_stack):
+                if node.name in scope:
+                    var_inst_id = scope.get(f"__id_{node.name}__")
+                    if var_inst_id:
+                        self.record('get', self.get_current_inst(), node.name, "値", self.get_current_inst(), var_inst_id=var_inst_id)
+                    return
+            return
+        if isinstance(node, c_ast.ArrayRef):
+            base_var = self._get_base_var(node)
+            self._collect_gets_and_calls(node.subscript)
+            if self.argv_var_name and base_var == self.argv_var_name:
+                return
+            for scope in reversed(self.scope_stack):
+                if base_var in scope:
+                    var_inst_id = scope.get(f"__id_{base_var}__")
+                    if var_inst_id:
+                        self.record('get', self.get_current_inst(), base_var, "値", self.get_current_inst(), var_inst_id=var_inst_id)
+                    return
+            return
+        if isinstance(node, c_ast.StructRef):
+            base_var = self._get_base_var(node)
+            for scope in reversed(self.scope_stack):
+                if base_var in scope:
+                    var_inst_id = scope.get(f"__id_{base_var}__")
+                    if var_inst_id:
+                        self.record('get', self.get_current_inst(), base_var, "値", self.get_current_inst(), var_inst_id=var_inst_id)
+                    return
+            return
+        if isinstance(node, c_ast.UnaryOp):
+            if node.op in ('++', '--', 'p++', 'p--'):
+                self.visit_UnaryOp(node)
+            else:
+                self._collect_gets_and_calls(node.expr)
+            return
+        if isinstance(node, c_ast.BinaryOp):
+            self._collect_gets_and_calls(node.left)
+            self._collect_gets_and_calls(node.right)
+            return
+        if isinstance(node, c_ast.TernaryOp):
+            self._collect_gets_and_calls(node.cond)
+            self._collect_gets_and_calls(node.iftrue)
+            self._collect_gets_and_calls(node.iffalse)
+            return
+        if isinstance(node, c_ast.Cast):
+            self._collect_gets_and_calls(node.expr)
+            return
+        if isinstance(node, c_ast.FuncCall):
+            self.visit_FuncCall(node)
+            return
+        if isinstance(node, c_ast.Assignment):
+            self.visit_Assignment(node)
+            return
+        if isinstance(node, c_ast.InitList):
+            for e in (node.exprs or []):
+                self._collect_gets_and_calls(e)
+            return
+        for _, child in node.children():
+            self._collect_gets_and_calls(child)
+
+    def visit_UnaryOp(self, node):
+        if node.op in ('++', '--', 'p++', 'p--'):
+            target_var = self._get_base_var(node.expr)
+            self._collect_gets_and_calls(node.expr)
+            expr_str = f"{target_var} + 1" if '++' in node.op else f"{target_var} - 1"
+            self._update_memory(target_var, expr_str, etype='compute')
+            return expr_str
+        self._collect_gets_and_calls(node.expr)
+        return None
+
+    def visit_Decl(self, node):
+        if not self.is_running or not node.name:
+            return
+        var_name = node.name
+        curr_inst = self.get_current_inst()
+        is_calc = False
+        if node.init:
+            if isinstance(node.init, (c_ast.BinaryOp, c_ast.TernaryOp, c_ast.FuncCall)):
+                is_calc = True
+            elif isinstance(node.init, c_ast.UnaryOp) and node.init.op not in ('+', '-'):
+                is_calc = True
+
+        if var_name in self.scope_stack[-1]:
+            if node.init:
+                self._collect_gets_and_calls(node.init)
+                val_str = self._format_expr_static(node.init)
+                etype = 'compute' if is_calc else 'assign'
+                self._update_memory(var_name, val_str, etype=etype)
+            return
+
+        val_str = None
+        if node.init:
+            self._collect_gets_and_calls(node.init)
+            val_str = self._format_expr_static(node.init)
+
+        var_inst_id = f"{var_name}_{clean_id(curr_inst)}"
+        self.scope_stack[-1][var_name] = val_str if val_str is not None else "値"
+        self.scope_stack[-1][f"__id_{var_name}__"] = var_inst_id
+        self.all_variables.add(var_name)
+
+        self.record('bind', curr_inst, var_name, None, curr_inst, var_inst_id=var_inst_id)
+        if node.init:
+            etype = 'compute' if is_calc else 'assign'
+            self.record(etype, curr_inst, var_name, val_str, curr_inst, var_inst_id=var_inst_id)
+
+    def visit_Assignment(self, node):
+        if not self.is_running:
+            return None
+        target_var = self._get_base_var(node.lvalue)
+        if node.op != '=':
+            self._collect_gets_and_calls(node.lvalue)
+
+        self._collect_gets_and_calls(node.rvalue)
+        rhs_str = self._format_expr_static(node.rvalue)
+        if node.op == '=':
+            val_str = rhs_str
+        else:
+            op = node.op[:-1]
+            val_str = f"{target_var} {op} {rhs_str}"
+
+        is_calc = isinstance(node.rvalue, (c_ast.BinaryOp, c_ast.FuncCall, c_ast.TernaryOp)) or node.op != '='
+        etype = 'compute' if is_calc else 'assign'
+        self._update_memory(target_var, val_str, etype)
+        return val_str
+
+    def visit_FuncCall(self, node):
+        if not self.is_running:
+            return None
+        f_name = node.name.name if isinstance(node.name, c_ast.ID) else self._format_expr_static(node.name)
+
+        if f_name == "scanf":
+            if not node.args or len(node.args.exprs) < 2:
+                return None
+            specs = _extract_scanf_specifiers(node.args.exprs[0])
+            for idx, arg in enumerate(node.args.exprs[1:]):
+                target_var = self._get_base_var(arg.expr if isinstance(arg, c_ast.UnaryOp) else arg)
+                fmt_spec = specs[idx] if idx < len(specs) else "%d"
+                curr_inst = self.get_current_inst()
+                self.record('scanf_input', curr_inst, target_var, "入力値", curr_inst, lbl=fmt_spec)
+                self._update_memory(target_var, "入力値", 'assign')
+            return None
+
+        if f_name == "printf":
+            if node.args and len(node.args.exprs) > 1:
+                for arg in node.args.exprs[1:]:
+                    self._collect_gets_and_calls(arg)
+            return None
+
+        if f_name in self.functions:
+            caller_inst = self.get_current_inst()
+            call_line = self.current_line
+            arg_exprs = node.args.exprs if node.args else []
+            for e in arg_exprs:
+                self._collect_gets_and_calls(e)
+            arg_strs = [self._format_expr_static(e) for e in arg_exprs]
+
+            self.global_call_id += 1
+            inst = f"{f_name}#{self.global_call_id}"
+
+            self.events.append({
+                'seq': len(self.events),
+                'line': call_line,
+                'type': 'call',
+                'src': caller_inst,
+                'tgt': inst,
+                'val': None,
+                'owner': caller_inst,
+                'lbl': f"{f_name}()",
+                'var_inst_id': None,
+            })
+
+            # 静的走査での無限再帰を防止
+            if f_name in self._static_active_funcs:
+                self.events.append({
+                    'seq': len(self.events),
+                    'line': call_line,
+                    'type': 'func_ret',
+                    'src': inst,
+                    'tgt': caller_inst,
+                    'val': "戻り値",
+                    'owner': inst,
+                    'lbl': "戻り値",
+                    'var_inst_id': None,
+                })
+                return f"{f_name}()"
+
+            func_node = self.functions[f_name]
+            params = []
+            if func_node.decl.type.args and func_node.decl.type.args.params:
+                for p in func_node.decl.type.args.params:
+                    if isinstance(p, c_ast.Decl) and p.name:
+                        params.append(p.name)
+
+            l_scope = {'__inst_label__': inst}
+            for idx, p_name in enumerate(params):
+                l_scope[p_name] = arg_strs[idx] if idx < len(arg_strs) else "引数"
+
+            self._static_active_funcs.add(f_name)
+            self.instance_stack.append(inst)
+            self.scope_stack.append(l_scope)
+
+            func_decl_line = func_node.decl.coord.line if func_node.decl.coord else call_line
+            self.current_line = func_decl_line
+            for p_name in params:
+                var_inst_id = f"{p_name}_{clean_id(inst)}"
+                l_scope[f"__id_{p_name}__"] = var_inst_id
+                self.all_variables.add(p_name)
+                self.record('bind', inst, p_name, None, inst, var_inst_id=var_inst_id)
+                self.record('assign', inst, p_name, l_scope[p_name], inst, var_inst_id=var_inst_id)
+
+            old_has_ret = self.has_return_expr
+            old_ret_val = self.last_return_value
+            self.has_return_expr = False
+            self.last_return_value = None
+
+            self.visit(func_node.body)
+            ret_val = self.last_return_value if self.has_return_expr else None
+
+            vars_to_destroy = [
+                (n, l_scope.get(f"__id_{n}__"))
+                for n in l_scope
+                if n != '__inst_label__' and not n.startswith('__id_')
+            ]
+            for v_name, v_id in vars_to_destroy:
+                self.record(
+                    'destroy', inst, v_name, None, inst,
+                    var_inst_id=v_id, extra={'is_main_scope': False}
+                )
+
+            self.scope_stack.pop()
+            self.instance_stack.pop()
+            self._static_active_funcs.discard(f_name)
+            self.has_return_expr = old_has_ret
+            self.last_return_value = old_ret_val
+
+            ret_lbl = str(ret_val) if ret_val is not None else ""
+            self.events.append({
+                'seq': len(self.events),
+                'line': self.current_line,
+                'type': 'func_ret',
+                'src': inst,
+                'tgt': caller_inst,
+                'val': ret_val,
+                'owner': inst,
+                'lbl': ret_lbl,
+                'var_inst_id': None,
+            })
+
+            self.current_line = call_line
+            return ret_lbl
+
+        for a in (node.args.exprs if node.args else []):
+            self._collect_gets_and_calls(a)
+        return None
+
+    def visit_If(self, node):
+        curr_inst = self.get_current_inst()
+        self._collect_gets_and_calls(node.cond)
+        cond_str = self._format_expr_static(node.cond)
+        self.record('if_start', curr_inst, "static", None, curr_inst, lbl=cond_str)
+        # 静的モード：真ルート・偽（else-if / else）ルートの両方すべてを走査
+        if node.iftrue:
+            self.visit(node.iftrue)
+        if node.iffalse:
+            if isinstance(node.iffalse, c_ast.If):
+                self._visit_else_if_static(node.iffalse)
+            else:
+                self.record('if_else', curr_inst, None, None, curr_inst)
+                self.visit(node.iffalse)
+        self.record('if_end', curr_inst, None, None, curr_inst)
+
+    def _visit_else_if_static(self, node):
+        curr_inst = self.get_current_inst()
+        cond_str = self._format_expr_static(node.cond)
+        self.record('else_if', curr_inst, "static", None, curr_inst, lbl=cond_str)
+        self._collect_gets_and_calls(node.cond)
+        if node.iftrue:
+            self.visit(node.iftrue)
+        if node.iffalse:
+            if isinstance(node.iffalse, c_ast.If):
+                self._visit_else_if_static(node.iffalse)
+            else:
+                self.record('if_else', curr_inst, None, None, curr_inst)
+                self.visit(node.iffalse)
+
+    def visit_Switch(self, node):
+        curr_inst = self.get_current_inst()
+        self._collect_gets_and_calls(node.cond)
+        cond_src = self._format_expr_static(node.cond)
+        self.record('switch_start', curr_inst, "static", None, curr_inst, lbl=cond_src)
+
+        items = node.stmt.block_items if isinstance(node.stmt, c_ast.Compound) else ([node.stmt] if node.stmt else [])
+        for stmt in (items or []):
+            if isinstance(stmt, c_ast.Case):
+                case_lbl = self._format_expr_static(stmt.expr)
+                self.record('case_start', curr_inst, case_lbl, None, curr_inst)
+                for s in (stmt.stmts or []):
+                    self.visit(s)
+                self.record('case_end', curr_inst, None, None, curr_inst)
+            elif isinstance(stmt, c_ast.Default):
+                self.record('case_start', curr_inst, "default", None, curr_inst)
+                for s in (stmt.stmts or []):
+                    self.visit(s)
+                self.record('case_end', curr_inst, None, None, curr_inst)
+
+        self.record('switch_end', curr_inst, None, None, curr_inst)
+
+    def visit_For(self, node):
+        curr_inst = self.get_current_inst()
+        if node.init:
+            self.visit(node.init)
+        cond = node.cond if node.cond else c_ast.Constant('int', '1')
+        self.record('loop_start', curr_inst, "for", None, curr_inst, lbl=self._format_expr_static(cond))
+        if node.cond:
+            self._collect_gets_and_calls(node.cond)
+        if node.stmt:
+            self.visit(node.stmt)
+        if node.next:
+            self.visit(node.next)
+        self.record('loop_end', curr_inst, None, None, curr_inst)
+
+    def visit_While(self, node):
+        curr_inst = self.get_current_inst()
+        self.record('loop_start', curr_inst, "while", None, curr_inst, lbl=self._format_expr_static(node.cond))
+        if node.cond:
+            self._collect_gets_and_calls(node.cond)
+        if node.stmt:
+            self.visit(node.stmt)
+        self.record('loop_end', curr_inst, None, None, curr_inst)
+
+    def visit_DoWhile(self, node):
+        curr_inst = self.get_current_inst()
+        self.record('loop_start', curr_inst, "do-while", None, curr_inst, lbl=self._format_expr_static(node.cond))
+        if node.stmt:
+            self.visit(node.stmt)
+        if node.cond:
+            self._collect_gets_and_calls(node.cond)
+        self.record('loop_end', curr_inst, None, None, curr_inst)
+
+    def visit_Break(self, node):
+        pass
+
+    def visit_Continue(self, node):
+        pass
+
+    def visit_Return(self, node):
+        if node.expr is not None:
+            self._collect_gets_and_calls(node.expr)
+            self.last_return_value = self._format_expr_static(node.expr)
+            self.has_return_expr = True
+
+    def visit_BinaryOp(self, node):
+        self._collect_gets_and_calls(node)
+
+    def visit_TernaryOp(self, node):
+        self._collect_gets_and_calls(node)
+
+    def visit_Compound(self, node):
+        if node.block_items:
+            for item in node.block_items:
+                self.visit(item)
+
+
 def assign_slots_and_blocks(events):
     """
     全イベントに共通の縦方向タイムスロット番号を割り当て、
@@ -1413,11 +1830,13 @@ def _parse_json_or_tokens(raw):
     return s.split()
 
 
-def analyze_c_code(c_source, stdin_input="[]", cli_args_input="[]", stop_on_missing_input=True):
+def analyze_c_code(c_source, stdin_input="[]", cli_args_input="[]", stop_on_missing_input=True, mode="dynamic"):
     """
-    Cソースコードをシミュレーション実行し、JS製SVGレンダラー向けの
-    完全な構造化JSONを返す。
+    Cソースコードを解析し、JS製SVGレンダラー向けの構造化JSONを返す。
+    - mode="static" : 静的描画モード（完全版・全分岐を描画、入力不要）
+    - mode="dynamic": 動的描画モード（ステップ実行・実行経路のみ描画）
     """
+    run_mode = "static" if str(mode).lower() == "static" else "dynamic"
     stdin_tokens = _parse_json_or_tokens(stdin_input)
     cli_args = _parse_json_or_tokens(cli_args_input)
 
@@ -1439,10 +1858,13 @@ def analyze_c_code(c_source, stdin_input="[]", cli_args_input="[]", stop_on_miss
             }, ensure_ascii=False)
 
         entry_args = detect_entry_args(ast)
-        recorder = EventRecorder(
-            stdin_tokens=stdin_tokens,
-            stop_on_missing_input=bool(stop_on_missing_input),
-        )
+        if run_mode == "static":
+            recorder = StaticEventRecorder()
+        else:
+            recorder = EventRecorder(
+                stdin_tokens=stdin_tokens,
+                stop_on_missing_input=bool(stop_on_missing_input),
+            )
         recorder.enums.update(macro_defs)
 
         for ext in ast.ext:
@@ -1460,24 +1882,37 @@ def analyze_c_code(c_source, stdin_input="[]", cli_args_input="[]", stop_on_miss
             if entry_args['mode'] == 'cli':
                 argc_name = entry_args['argc_name']
                 argv_name = entry_args['argv_name']
-                argv_list = ["./program"] + cli_args
-                recorder.argv_values = argv_list
-                recorder.argv_var_name = argv_name
-                argc_val = len(argv_list)
-                var_inst_id = f"{argc_name}_main"
-                recorder.scope_stack[0][argc_name] = argc_val
-                recorder.scope_stack[0][f"__id_{argc_name}__"] = var_inst_id
-                recorder.scope_stack[0][argv_name] = argv_list
-                recorder.all_variables.add(argc_name)
-                recorder.record('bind', "main", argc_name, None, "main", var_inst_id=var_inst_id)
-                recorder.record('assign', "main", argc_name, argc_val, "main", var_inst_id=var_inst_id)
+                if run_mode == "static":
+                    recorder.argv_var_name = argv_name
+                    var_inst_id = f"{argc_name}_main"
+                    recorder.scope_stack[0][argc_name] = "引数数"
+                    recorder.scope_stack[0][f"__id_{argc_name}__"] = var_inst_id
+                    recorder.scope_stack[0][argv_name] = "引数配列"
+                    recorder.all_variables.add(argc_name)
+                    recorder.record('bind', "main", argc_name, None, "main", var_inst_id=var_inst_id)
+                    recorder.record('assign', "main", argc_name, "引数数", "main", var_inst_id=var_inst_id)
+                else:
+                    argv_list = ["./program"] + cli_args
+                    recorder.argv_values = argv_list
+                    recorder.argv_var_name = argv_name
+                    argc_val = len(argv_list)
+                    var_inst_id = f"{argc_name}_main"
+                    recorder.scope_stack[0][argc_name] = argc_val
+                    recorder.scope_stack[0][f"__id_{argc_name}__"] = var_inst_id
+                    recorder.scope_stack[0][argv_name] = argv_list
+                    recorder.all_variables.add(argc_name)
+                    recorder.record('bind', "main", argc_name, None, "main", var_inst_id=var_inst_id)
+                    recorder.record('assign', "main", argc_name, argc_val, "main", var_inst_id=var_inst_id)
             elif entry_args['mode'] == 'params':
                 for idx, pinfo in enumerate(entry_args['params']):
                     pname = pinfo['name']
                     ptype = pinfo['type']
-                    raw_val = cli_args[idx] if idx < len(cli_args) else "0"
-                    fmt = "%lf" if ('float' in ptype or 'double' in ptype) else "%d"
-                    pval = recorder._parse_numeric_token(raw_val, fmt_spec=fmt, context=f"実行引数 {pname}")
+                    if run_mode == "static":
+                        pval = "引数"
+                    else:
+                        raw_val = cli_args[idx] if idx < len(cli_args) else "0"
+                        fmt = "%lf" if ('float' in ptype or 'double' in ptype) else "%d"
+                        pval = recorder._parse_numeric_token(raw_val, fmt_spec=fmt, context=f"実行引数 {pname}")
                     var_inst_id = f"{pname}_main"
                     recorder.scope_stack[0][pname] = pval
                     recorder.scope_stack[0][f"__id_{pname}__"] = var_inst_id
@@ -1519,10 +1954,22 @@ def analyze_c_code(c_source, stdin_input="[]", cli_args_input="[]", stop_on_miss
 
         blocks, total_slots = assign_slots_and_blocks(recorder.events)
         var_meta = build_variable_metadata(target_vars, recorder.events)
-        steps = build_execution_steps(recorder.events, macro_usages_by_line, pending_input=pending_input)
+        if run_mode == "static":
+            steps = [{
+                'step': 1,
+                'line': None,
+                'phase': 'static',
+                'start_event_idx': 0,
+                'end_event_idx': len(recorder.events),
+                'is_waiting_input': False,
+                'pending_input': None,
+            }] if recorder.events else []
+        else:
+            steps = build_execution_steps(recorder.events, macro_usages_by_line, pending_input=pending_input)
 
         return json.dumps({
             'status': 'waiting_input' if pending_input else 'success',
+            'mode': run_mode,
             'is_complete': is_complete,
             'pending_input': pending_input,
             'entry_args': entry_args,

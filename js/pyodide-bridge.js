@@ -10,7 +10,7 @@ async function initPythonEngine(onReadyCallback, onErrorCallback) {
     const micropip = pyodideInstance.pyimport("micropip");
     await micropip.install("pycparser");
 
-    const response = await fetch("py/analyzer.py?v=21");
+    const response = await fetch("py/analyzer.py?v=22");
     if (!response.ok) {
       throw new Error("py/analyzer.py の読み込みに失敗しました。");
     }
@@ -38,13 +38,20 @@ async function inspectCCode(cSource) {
   return JSON.parse(jsonResultStr);
 }
 
-async function runCAnalysis(cSource, stdinList = [], cliArgsList = [], stopOnMissingInput = true) {
+async function runCAnalysis(
+  cSource,
+  stdinList = [],
+  cliArgsList = [],
+  stopOnMissingInput = true,
+  mode = "dynamic"
+) {
   pyodideInstance.globals.set("js_c_source", cSource);
   pyodideInstance.globals.set("js_stdin_json", JSON.stringify(stdinList || []));
   pyodideInstance.globals.set("js_cli_args_json", JSON.stringify(cliArgsList || []));
   pyodideInstance.globals.set("js_stop_missing", Boolean(stopOnMissingInput));
+  pyodideInstance.globals.set("js_mode", mode === "static" ? "static" : "dynamic");
   const jsonResultStr = await pyodideInstance.runPythonAsync(
-    "analyze_c_code(js_c_source, js_stdin_json, js_cli_args_json, js_stop_missing)"
+    "analyze_c_code(js_c_source, js_stdin_json, js_cli_args_json, js_stop_missing, js_mode)"
   );
   return JSON.parse(jsonResultStr);
 }

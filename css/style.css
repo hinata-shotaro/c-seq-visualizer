@@ -90,7 +90,7 @@ body.resizing {
 /* コントロールパネル */
 .control-panel {
   display: grid;
-  grid-template-columns: 1.25fr 1.2fr auto;
+  grid-template-columns: 1.05fr 1.5fr auto;
   gap: 12px;
   background: #ffffff;
   padding: 8px 14px;
@@ -98,7 +98,7 @@ body.resizing {
   border: 1px solid #e2e8f0;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
   align-items: center;
-  min-height: 58px;
+  min-height: 62px;
 }
 
 .upload-box {
@@ -144,27 +144,69 @@ body.resizing {
   max-width: 170px;
 }
 
-.feature-summary-box {
+.mode-selector-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mode-toggle-group {
+  display: inline-flex;
+  background: #f1f5f9;
+  padding: 3px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  gap: 3px;
+  width: fit-content;
+}
+
+.mode-btn {
+  border: none;
+  background: transparent;
+  color: #475569;
+  padding: 5px 12px;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.mode-btn:hover {
+  color: #1e293b;
+  background: rgba(255, 255, 255, 0.65);
+}
+
+.mode-btn.active[data-mode="static"] {
+  background: #4f46e5;
+  color: #ffffff;
+  box-shadow: 0 1px 2px rgba(79, 70, 229, 0.25);
+}
+
+.mode-btn.active[data-mode="dynamic"] {
+  background: #2563eb;
+  color: #ffffff;
+  box-shadow: 0 1px 2px rgba(37, 99, 235, 0.25);
+}
+
+.mode-meta-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  min-height: 40px;
-  padding: 4px 8px;
-  background-color: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 6px;
+  padding-left: 2px;
 }
 
-.feature-hint {
-  font-size: 0.78rem;
+.mode-desc {
+  font-size: 0.74rem;
   color: #64748b;
 }
 
 .feature-badge {
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   font-weight: 600;
-  padding: 2px 8px;
+  padding: 1px 7px;
   border-radius: 999px;
   white-space: nowrap;
 }
@@ -179,6 +221,42 @@ body.resizing {
   background-color: #fef3c7;
   color: #b45309;
   border: 1px solid #f59e0b;
+}
+
+.pane-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.active-mode-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.active-mode-badge.mode-static {
+  background: #eef2ff;
+  color: #4338ca;
+  border: 1px solid #a5b4fc;
+}
+
+.active-mode-badge.mode-dynamic {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #93c5fd;
+}
+
+.static-info-bar {
+  background-color: #eef2ff;
+  border-bottom: 1px solid #c7d2fe;
+  padding: 6px 14px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #3730a3;
+  text-align: center;
 }
 
 .action-box {

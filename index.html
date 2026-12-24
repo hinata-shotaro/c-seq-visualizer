@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Cソースコード シーケンス図可視化ツール</title>
-  <link rel="stylesheet" href="css/style.css?v=21" />
+  <link rel="stylesheet" href="css/style.css?v=22" />
   <!-- Highlight.js (C言語シンタックスハイライト) -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
@@ -19,7 +19,7 @@
       <span id="engine-status" class="status-badge loading">Pythonエンジン初期化中...</span>
     </div>
     <p class="header-desc">
-      C言語ソースコード（<code>.c</code>）をブラウザ内で解析・ステップ実行し、<strong>変数ごとのライフサイクルおよび横断連結された制御枠をPlantUML風のローカルSVGで直接描画</strong>します。（対象型: <code>int</code>, <code>float</code>, <code>double</code> / <code>scanf</code>・実行引数はその瞬間に入力 / 外部送信なし）
+      C言語ソースコード（<code>.c</code>）をブラウザ内で解析し、<strong>①静的描画（全分岐を描く完全版）</strong>と<strong>②動的描画（ステップ実行で実行経路のみを描く）</strong>を切り替えてPlantUML風のローカルSVGで描画します。（対象型: <code>int</code>, <code>float</code>, <code>double</code> / 外部送信なし）
     </p>
   </header>
 
@@ -34,15 +34,25 @@
         </div>
       </div>
 
-      <div class="feature-summary-box" id="feature-summary-box">
-        <span id="entry-args-badge" class="feature-badge badge-args hidden">実行時引数あり（実行時に入力）</span>
-        <span id="scanf-badge" class="feature-badge badge-scanf hidden">scanf 検出（実行中のその瞬間に入力）</span>
-        <span id="feature-hint" class="feature-hint">ファイルを選択すると解析対象を自動検出します</span>
+      <div class="mode-selector-box" role="group" aria-label="描画モード選択">
+        <div class="mode-toggle-group">
+          <button type="button" class="mode-btn active" data-mode="static" id="mode-static-btn">
+            ① 静的描画（完全版）
+          </button>
+          <button type="button" class="mode-btn" data-mode="dynamic" id="mode-dynamic-btn">
+            ② 動的描画（ステップ実行）
+          </button>
+        </div>
+        <div class="mode-meta-row">
+          <span id="mode-desc" class="mode-desc">全分岐（if / else / 全case）を一括描画（入力不要）</span>
+          <span id="entry-args-badge" class="feature-badge badge-args hidden">実行時引数検出</span>
+          <span id="scanf-badge" class="feature-badge badge-scanf hidden">scanf 検出</span>
+        </div>
       </div>
 
       <div class="action-box">
         <button type="button" id="run-btn" class="btn btn-primary" disabled>
-          実行（ステップ開始）
+          静的シーケンス図を生成
         </button>
       </div>
     </section>
@@ -67,7 +77,10 @@
 
       <div class="pane right-pane" id="right-pane">
         <div class="pane-header">
-          <h2>シーケンス図</h2>
+          <div class="pane-title-group">
+            <h2>シーケンス図</h2>
+            <span id="active-mode-badge" class="active-mode-badge hidden"></span>
+          </div>
           <div class="diagram-controls" id="diagram-controls">
             <button type="button" id="zoom-out-btn" class="btn btn-icon" title="縮小" disabled>-</button>
             <span id="zoom-level" class="zoom-text">100%</span>
@@ -89,7 +102,12 @@
           <button type="button" id="skip-to-end-btn" class="btn btn-secondary btn-sm" title="次のscanf入力待ちまたは最後まで進む" disabled>最後まで ▶▶</button>
         </div>
 
-        <!-- scanf の瞬間に出現するインライン入力バー -->
+        <!-- 静的モード時の案内バー -->
+        <div id="static-info-bar" class="static-info-bar hidden">
+          <span>静的モード（完全版）：すべての分岐ルートを1枚の図に描画しています（矢印をクリックすると対応行を強調表示）</span>
+        </div>
+
+        <!-- scanf の瞬間に出現するインライン入力バー（動的モード専用） -->
         <div id="scanf-prompt-bar" class="scanf-prompt-bar hidden">
           <div class="scanf-prompt-info">
             <span class="scanf-prompt-badge">scanf 入力待ち</span>
@@ -108,7 +126,7 @@
           <div id="scanf-prompt-error" class="scanf-prompt-error hidden"></div>
         </div>
 
-        <!-- 入力済み scanf 値をその場で変更できるミニバー -->
+        <!-- 入力済み scanf 値をその場で変更できるミニバー（動的モード専用） -->
         <div id="scanf-edit-bar" class="scanf-edit-bar hidden">
           <span id="scanf-edit-text"></span>
           <button type="button" id="scanf-reinput-btn" class="btn btn-secondary btn-sm">この入力値を変更</button>
@@ -116,14 +134,14 @@
 
         <div class="diagram-viewport" id="diagram-viewport">
           <div id="diagram-canvas" class="diagram-canvas">
-            <div class="placeholder-text">「実行（ステップ開始）」を押すとここにシーケンス図が表示されます。</div>
+            <div class="placeholder-text">モードを選んで「生成／実行」を押すとここにシーケンス図が表示されます。</div>
           </div>
         </div>
       </div>
     </section>
   </main>
 
-  <!-- 実行時引数（argc/argv またはエントリ関数引数）入力モーダル：実行の瞬間に表示 -->
+  <!-- 実行時引数（argc/argv またはエントリ関数引数）入力モーダル：動的モード実行の瞬間に表示 -->
   <div id="entry-args-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="entry-args-title">
     <div class="modal-card">
       <div class="modal-header">
@@ -143,8 +161,8 @@
     </div>
   </div>
 
-  <script src="js/pyodide-bridge.js?v=21"></script>
-  <script src="js/seq-renderer.js?v=21"></script>
-  <script src="js/main.js?v=21"></script>
+  <script src="js/pyodide-bridge.js?v=23"></script>
+  <script src="js/seq-renderer.js?v=23"></script>
+  <script src="js/main.js?v=23"></script>
 </body>
 </html>

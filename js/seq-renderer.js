@@ -825,7 +825,7 @@
       for (let i = 0; i < visibleEndIdx; i++) {
         const ev = events[i];
         if (!ev) continue;
-        const isCurrent = i >= currentStartIdx && i < visibleEndIdx;
+        const isCurrent = Boolean(stepObj) && i >= currentStartIdx && i < visibleEndIdx;
         const t = ev.type;
         const y1 = slotToY(ev.slot_start);
         const y2 = slotToY(ev.slot_end);
