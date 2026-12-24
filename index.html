@@ -37,10 +37,10 @@
       <div class="mode-selector-box" role="group" aria-label="描画モード選択">
         <div class="mode-toggle-group">
           <button type="button" class="mode-btn active" data-mode="static" id="mode-static-btn">
-            ① 静的描画（完全版）
+            ① 静的描画
           </button>
           <button type="button" class="mode-btn" data-mode="dynamic" id="mode-dynamic-btn">
-            ② 動的描画（ステップ実行）
+            ② 動的描画
           </button>
         </div>
         <div class="mode-meta-row">
@@ -104,7 +104,7 @@
 
         <!-- 静的モード時の案内バー -->
         <div id="static-info-bar" class="static-info-bar hidden">
-          <span>静的モード（完全版）：すべての分岐ルートを1枚の図に描画しています（矢印をクリックすると対応行を強調表示）</span>
+          <span>静的モード：すべての分岐ルートを1枚の図に描画しています（矢印をクリックすると対応行を強調表示）</span>
         </div>
 
         <!-- scanf の瞬間に出現するインライン入力バー（動的モード専用） -->
@@ -141,7 +141,7 @@
     </section>
   </main>
 
-  <!-- 実行時引数（argc/argv またはエントリ関数引数）入力モーダル：動的モード実行の瞬間に表示 -->
+  <!-- 実行時引数入力モーダル：動的モード実行の瞬間に表示 -->
   <div id="entry-args-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="entry-args-title">
     <div class="modal-card">
       <div class="modal-header">
